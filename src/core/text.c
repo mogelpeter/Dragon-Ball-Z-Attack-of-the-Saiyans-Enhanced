@@ -92,7 +92,7 @@ void rt_text_begin_frame(void) {
     for (int c = 0; c < ncanvas; c++) for (uint32_t ni = 0; ni < CANVAS_NIB; ni++) { uint32_t t = tag[c][ni]; if (t && canvas_nib(c, ni) == (int)(t & 15) && inst[(t >> 4) % NINST].id == (t >> 4)) valid[(t >> 4) % NINST]++; }
     for (int i = 0; i < NINST; i++) live[i] = inst[i].npix && valid[i] * 10 >= inst[i].npix * 7;
     memset(cover, 0, sizeof cover);
-    for (int i = 0; i < NINST; i++) if (live[i]) { const Inst *q = &inst[i]; for (int yy = 0; yy < q->h; yy++) for (int xx = 0; xx < q->w; xx++) { int x = q->x + xx, y = q->y + yy; if (x >= 0 && y >= 0 && x < 256 && y < 192) cover[q->canvas][nib_index(x, y)] = 1; } }
+    for (int i = 0; i < NINST; i++) if (live[i]) { const Inst *q = &inst[i]; for (int yy = -1; yy <= q->h; yy++) for (int xx = -1; xx <= q->w; xx++) { int x = q->x + xx, y = q->y + yy;   /* 1 px around: the outline passes of the letter */ if (x >= 0 && y >= 0 && x < 256 && y < 192) cover[q->canvas][nib_index(x, y)] = 1; } }
 }
 
 /* ---- fonts ---- */
@@ -122,6 +122,37 @@ static int load_font(void) {
     return 0;
 }
 
+/* The game draws outlined / shadowed text by drawing the same letter several times 1 px apart (the name in the battle panel: up, left, right, down in
+   the outline colour, then the fill in the middle). Each pass is a glyph instance; drawn one by one at hi-res they gave stacked copies and stray dots
+   (the dot of an "i" left and right of it). So: an instance with a later instance of the same letter at most 1 px away is a pass of that later one;
+   the last one is the letter, the earlier passes become one outline (3 or more directions) or a shadow (1 or 2) around the TrueType glyph. */
+#define PASS_WINDOW 48                              /* the passes of one letter are drawn close together */
+static int same_letter(const Inst *a, const Inst *b) { return a->id != b->id && a->canvas == b->canvas && a->ch == b->ch && a->h == b->h && abs(a->x - b->x) <= 1 && abs(a->y - b->y) <= 1 && (a->x != b->x || a->y != b->y); }
+static int is_pass(uint32_t id) {                   /* drawn again (on top) 1 px away right after */
+    const Inst *in = &inst[id % NINST];
+    for (uint32_t j = id + 1; j < next_id && j <= id + PASS_WINDOW; j++) { const Inst *q = &inst[j % NINST]; if (q->id == j && same_letter(in, q)) return 1; }
+    return 0;
+}
+/* colour of the pixels that still carry one of these tags (most frequent), from the picture with the letters; -1 if none */
+static int64_t tagged_colour(int c, const uint32_t *ids, int nids, int x0, int y0, int w, int h, const uint32_t *with_text, int hofs, int vofs) {
+    uint32_t cols[64]; int cnt[64], n = 0;
+    for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) {
+        int x = x0 + xx, y = y0 + yy; if (x < 0 || y < 0 || x >= 256 || y >= 192) continue;
+        uint32_t t = tag[c][nib_index(x, y)] >> 4; int k; for (k = 0; k < nids && ids[k] != t; k++) {} if (k == nids) continue;
+        int sx = (x - hofs) & 255, sy = (y - vofs) & 255; if (sy >= 192) continue;
+        uint32_t col = with_text[sy * 256 + sx] & 0xFFFFFF; for (k = 0; k < n && cols[k] != col; k++) {}
+        if (k < n) cnt[k]++; else if (n < 64) { cols[n] = col; cnt[n++] = 1; }
+    }
+    int b = -1; for (int k = 0; k < n; k++) if (b < 0 || cnt[k] > cnt[b]) b = k;
+    return b < 0 ? -1 : (int64_t)cols[b];
+}
+static void blend_px(uint32_t *hr, int W, int H, int X, int Y, int a, uint32_t col) {
+    if (!a || X < 0 || Y < 0 || X >= W || Y >= H) return;
+    uint32_t o = hr[Y * W + X], cr = (col >> 16) & 255, cg = (col >> 8) & 255, cb = col & 255;
+    uint32_t r = (((o >> 16) & 255) * (255 - a) + cr * a) / 255, g = (((o >> 8) & 255) * (255 - a) + cg * a) / 255, b = ((o & 255) * (255 - a) + cb * a) / 255;
+    hr[Y * W + X] = r << 16 | g << 8 | b;
+}
+
 /* draws every live letter of the canvas behind layer BG1 of one screen into the hi-res picture hr (S times the DS size).
    with_text / without_text: the DS-size pictures with and without the tagged pixels (the letter colour is taken from where they differ). scroll: the layer's offset. */
 void rt_text_draw(int c, uint32_t *hr, int S, const uint32_t *with_text, const uint32_t *without_text, int hofs, int vofs) {
@@ -130,20 +161,32 @@ void rt_text_draw(int c, uint32_t *hr, int S, const uint32_t *with_text, const u
     for (uint32_t id = 1; id < next_id; id++) {              /* oldest first; ids are consecutive, the table keeps the last NINST */
         if (next_id - id > NINST) continue;
         Inst *in = &inst[id % NINST]; if (in->id != id || in->canvas != c || !live[id % NINST]) continue;
+        if (is_pass(id)) continue;                            /* an outline / shadow pass: drawn with its letter */
         int sx0 = in->x - hofs, sy0 = in->y - vofs;
-        /* colour: the pixel of the glyph's cell that differs most from the picture without the letters */
-        int best = -1, bd = 0; uint32_t col = 0xFFFFFF;
-        for (int yy = 0; yy < in->h; yy++) for (int xx = 0; xx < in->w; xx++) {
-            int x = (sx0 + xx) & 255, y = (sy0 + yy) & 255; if (y >= 192) continue; uint32_t a = with_text[y * 256 + x], b = without_text[y * 256 + x];
-            int d = abs((int)((a >> 16) & 255) - (int)((b >> 16) & 255)) + abs((int)((a >> 8) & 255) - (int)((b >> 8) & 255)) + abs((int)(a & 255) - (int)(b & 255));
-            if (d > bd) { bd = d; best = y * 256 + x; col = a & 0xFFFFFF; }
+        /* the passes of this letter drawn just before it: their offsets and ids */
+        uint32_t pid[8]; int pdx[8], pdy[8], np = 0;
+        for (uint32_t j = id > PASS_WINDOW ? id - PASS_WINDOW : 1; j < id && np < 8; j++) {
+            const Inst *q = &inst[j % NINST]; if (q->id != j || !same_letter(in, q)) continue;
+            int dx = q->x - in->x, dy = q->y - in->y, k; for (k = 0; k < np && (pdx[k] != dx || pdy[k] != dy); k++) {}
+            if (k == np) { pdx[np] = dx; pdy[np] = dy; pid[np++] = j; } else pid[k] = j;
         }
-        if (best < 0) continue;
+        /* colour: the pixels the letter itself still owns; otherwise the pixel of its cell that differs most from the picture without the letters */
+        uint32_t col = 0xFFFFFF; int64_t tc = tagged_colour(c, &id, 1, in->x, in->y, in->w, in->h, with_text, hofs, vofs);
+        if (tc >= 0) col = (uint32_t)tc;
+        else {
+            int best = -1, bd = 0;
+            for (int yy = 0; yy < in->h; yy++) for (int xx = 0; xx < in->w; xx++) {
+                int x = (sx0 + xx) & 255, y = (sy0 + yy) & 255; if (y >= 192) continue; uint32_t a = with_text[y * 256 + x], b = without_text[y * 256 + x];
+                int d = abs((int)((a >> 16) & 255) - (int)((b >> 16) & 255)) + abs((int)((a >> 8) & 255) - (int)((b >> 8) & 255)) + abs((int)(a & 255) - (int)(b & 255));
+                if (d > bd) { bd = d; best = y * 256 + x; col = a & 0xFFFFFF; }
+            }
+            if (best < 0) continue;
+        }
+        int64_t oc = np ? tagged_colour(c, pid, np, in->x - 1, in->y - 1, in->w + 2, in->h + 2, with_text, hofs, vofs) : -1;
         /* the game's advance for this letter, to keep its spacing */
         int adv = 0; if (wtab_ok && in->ch < 256) adv = in->h >= 12 ? wtab0[in->ch] : in->h == 10 ? wtab1[in->ch] : 0;
         int cp = in->ch; if (cp == 32 || cp < 32) continue;
         float sc = stbtt_ScaleForMappingEmToPixels(&font, in->h * S * 1.0f);
-        int asc, desc, gap; stbtt_GetFontVMetrics(&font, &asc, &desc, &gap);
         int ttf_adv, lsb; stbtt_GetCodepointHMetrics(&font, cp, &ttf_adv, &lsb);
         float scx = sc; if (adv > 0) { float want = adv * S, have = ttf_adv * sc; float f = have > 0 ? want / have : 1.0f; if (f < 0.75f) f = 0.75f; if (f > 1.15f) f = 1.15f; scx = sc * f; }
         int bx0, by0, bx1, by1; stbtt_GetCodepointBitmapBox(&font, cp, scx, sc, &bx0, &by0, &bx1, &by1);
@@ -151,15 +194,20 @@ void rt_text_draw(int c, uint32_t *hr, int S, const uint32_t *with_text, const u
         unsigned char *bm = malloc((size_t)bw * bh); if (!bm) continue;
         stbtt_MakeCodepointBitmap(&font, bm, bw, bh, bw, scx, sc, cp);
         int base_y = sy0 * S + (int)(in->h * S * 0.78f);        /* baseline inside the cell */
-        int ox = sx0 * S + (int)(((adv > 0 ? adv * S : (int)(ttf_adv * scx)) - (int)(ttf_adv * scx)) / 2) + bx0 - (int)(lsb * scx) + (int)(lsb * scx);
-        uint32_t cr = (col >> 16) & 255, cg = (col >> 8) & 255, cb = col & 255;
-        for (int yy = 0; yy < bh; yy++) for (int xx = 0; xx < bw; xx++) {
-            int a = bm[yy * bw + xx]; if (!a) continue;
-            int X = ox + xx, Y = base_y + by0 + yy; if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
-            uint32_t o = hr[Y * W + X];
-            uint32_t r = (((o >> 16) & 255) * (255 - a) + cr * a) / 255, g = (((o >> 8) & 255) * (255 - a) + cg * a) / 255, b = ((o & 255) * (255 - a) + cb * a) / 255;
-            hr[Y * W + X] = r << 16 | g << 8 | b;
+        int ox = sx0 * S + (int)(((adv > 0 ? adv * S : (int)(ttf_adv * scx)) - (int)(ttf_adv * scx)) / 2) + bx0, oy = base_y + by0;
+        if (oc >= 0 && (uint32_t)oc != col) {                 /* outline (3+ directions) or shadow: one mask, the strongest coverage per pixel, blended once */
+            int R = (S + 1) / 2, mw = bw + 2 * R, mh = bh + 2 * R; unsigned char *m = calloc((size_t)mw * mh, 1);
+            if (m) {
+                for (int yy = 0; yy < bh; yy++) for (int xx = 0; xx < bw; xx++) {
+                    int a = bm[yy * bw + xx]; if (!a) continue;
+                    if (np >= 3) { for (int dy = -R; dy <= R; dy++) for (int dx = -R; dx <= R; dx++) if (dx * dx + dy * dy <= R * R + R / 2) { unsigned char *t = &m[(yy + R + dy) * mw + xx + R + dx]; if (*t < a) *t = (unsigned char)a; } }
+                    else for (int k = 0; k < np; k++) { int dx = pdx[k] * R, dy = pdy[k] * R; unsigned char *t = &m[(yy + R + dy) * mw + xx + R + dx]; if (*t < a) *t = (unsigned char)a; }
+                }
+                for (int yy = 0; yy < mh; yy++) for (int xx = 0; xx < mw; xx++) blend_px(hr, W, H, ox - R + xx, oy - R + yy, m[yy * mw + xx], (uint32_t)oc);
+                free(m);
+            }
         }
+        for (int yy = 0; yy < bh; yy++) for (int xx = 0; xx < bw; xx++) blend_px(hr, W, H, ox + xx, oy + yy, bm[yy * bw + xx], col);
         free(bm);
     }
 }
