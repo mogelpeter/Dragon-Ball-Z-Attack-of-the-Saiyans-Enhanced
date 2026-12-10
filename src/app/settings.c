@@ -11,7 +11,7 @@ static char ini_path[600], ctl_path[600];
 static void defaults(void) {
     memset(&g_set, 0, sizeof g_set);
     g_set.layout = LAYOUT_STACKED; g_set.window_scale = 2; g_set.integer_scaling = 0; g_set.smooth = 0;
-    g_set.volume = 100; g_set.pause_unfocused = 0; g_set.show_fps = 1; g_set.save_slot = 1; g_set.language = 1; g_set.update_check = 1; g_set.res3d = 1; g_set.tex_smooth = 1; g_set.hd_text = 0; g_set.wide_corner = 1; g_set.wide_size = 33; g_set.wide_opacity = 100; g_set.wide_autohide = 0;
+    g_set.volume = 100; g_set.audio_latency_ms = 0; g_set.pause_unfocused = 0; g_set.show_fps = 1; g_set.save_slot = 1; g_set.language = 1; g_set.update_check = 1; g_set.res3d = 1; g_set.tex_smooth = 1; g_set.hd_text = 0; g_set.wide_corner = 1; g_set.wide_size = 33; g_set.wide_opacity = 100; g_set.wide_autohide = 0;
 }
 
 static char *trim(char *s) {
@@ -45,6 +45,7 @@ void settings_load(const char *dir) {
         else if (!strcmp(k, "wide_autohide")) g_set.wide_autohide = n != 0;
         else if (!strcmp(k, "res3d")) g_set.res3d = n >= 8 ? 8 : n >= 4 ? 4 : n >= 2 ? 2 : 1;
         else if (!strcmp(k, "hd_text")) g_set.hd_text = n != 0;
+        else if (!strcmp(k, "audio_latency_ms")) g_set.audio_latency_ms = n <= 0 ? 0 : n < 30 ? 30 : n > 400 ? 400 : n;
         else if (!strcmp(k, "tex_smooth")) g_set.tex_smooth = n != 0;
         else if (!strcmp(k, "save_slot")) g_set.save_slot = n < 1 ? 1 : n > 5 ? 5 : n;
         else if (!strcmp(k, "language")) { static const char *const ln[6] = { "", "english", "french", "german", "italian", "spanish" }; for (int i = 1; i <= 5; i++) if (!SDL_strcasecmp(v, ln[i])) g_set.language = i; }
@@ -70,6 +71,7 @@ void settings_save(void) {
     fprintf(f, "# pause while the window is in the background: 0 or 1\npause_unfocused = %d\n", g_set.pause_unfocused);
     fprintf(f, "# Enhanced mode: 3D resolution 1 (classic), 2, 4 or 8 times the DS, and filtered textures (0/1)\nres3d = %d\ntex_smooth = %d\n", g_set.res3d, g_set.tex_smooth);
     fprintf(f, "# HD text: redraw the game's letters at hi-res with a system TrueType font (0/1)\nhd_text = %d\n", g_set.hd_text);
+    fprintf(f, "# audio kept ahead of the sound card in ms: 0 = automatic; raise it (for example 150) if the sound still breaks up\naudio_latency_ms = %d\n", g_set.audio_latency_ms);
     { static const char *const ln[6] = { "", "english", "french", "german", "italian", "spanish" };
       fprintf(f, "# the game's language (European release only, the USA one is English): english, french, german, italian or spanish (Game > Language)\nlanguage = %s\n", ln[g_set.language >= 1 && g_set.language <= 5 ? g_set.language : 1]); }
     fprintf(f, "# look for a new version when the game starts (0/1)\nupdate_check = %d\n", g_set.update_check);
