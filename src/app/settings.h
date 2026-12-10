@@ -20,7 +20,7 @@ typedef struct {
     int wide_autohide;          /* "dynamic": the small screen fades out when the mouse rests */
     int res3d;                  /* 3D resolution: 1 = classic (DS), 2, 4 or 8 times = Enhanced */
     int hd_text;                /* HD text: the game's letters redrawn at hi-res from a TrueType font (Enhanced) */
-    int tex_smooth;             /* filtered textures in Enhanced mode */
+
     int language;               /* 1 English, 2 French, 3 German, 4 Italian, 5 Spanish (EU release only; the game reads it as the DS firmware language) */
     int update_check;           /* look for a new version when the game starts */
     int save_slot;              /* 1..5: which save file (dbz.sav, dbz-slot2.sav ...) */

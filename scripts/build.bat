@@ -18,7 +18,7 @@ pushd %BUILD%\obj9 && clang -O1 -w -c -I %R%\src\core -I ..\gen %R%\src\core\arm
 popd
 pushd %BUILD%\obj7 && clang -O1 -w -c -DCPU7 -I %R%\src\core -I ..\gen7 %R%\src\core\arm7.c ..\gen7\*.c || exit /b 1
 popd
-pushd %BUILD%\objc && clang -O1 -w -c -I %R%\src\core %R%\src\core\cpu.c %R%\src\core\machine.c %R%\src\core\render.c %R%\src\core\gx.c %R%\src\core\audio.c %R%\src\core\text.c || exit /b 1
+pushd %BUILD%\objc && clang -O2 -w -c -I %R%\src\core %R%\src\core\cpu.c %R%\src\core\machine.c %R%\src\core\render.c %R%\src\core\gx.c %R%\src\core\audio.c %R%\src\core\text.c || exit /b 1
 popd
 rem headless test harness (development only, not part of the repository)
 if exist dev\boot.c (

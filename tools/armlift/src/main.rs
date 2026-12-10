@@ -152,6 +152,10 @@ fn main() {
     // the message parser's delay after each letter: `add r0, r2, #0x3000 / ldrb r0, [r0, #0xce2] / cmp r0, #0` (same words in both builds); the "Faster messages" cheat shortens it
     let msg_delay: u32 = if name == "arm9" { (0..d.len().saturating_sub(11)).step_by(4).find(|&o| word_at(&d, o) == 0xE282_0A03 && word_at(&d, o + 4) == 0xE5D0_0CE2 && word_at(&d, o + 8) == 0xE350_0000).map(|o| 0x0200_0000 + o as u32 + 4).unwrap_or(0) } else { 0 };
     if name == "arm9" { eprintln!("message delay load at {msg_delay:08X}"); }
+    // loading a save: `ldrb r1, [r1, #0x377] / mov r4, #0 / strb r1, [r0, #0x3b]` puts the save's language into the option block right before
+    // the text files of that language are loaded; the language setting takes its place
+    let save_lang: u32 = if name == "arm9" { (0..d.len().saturating_sub(11)).step_by(4).find(|&o| word_at(&d, o) == 0xE5D1_1377 && word_at(&d, o + 8) == 0xE5C0_103B).map(|o| 0x0200_0000 + o as u32 + 8).unwrap_or(0) } else { 0 };
+    if name == "arm9" { eprintln!("save language store at {save_lang:08X}"); }
     let mut decls = String::from("#pragma once\n#include \"arm_rt.h\"\n");
     let mut tabs: Vec<String> = regs.iter().enumerate().map(|(i, _)| format!("static const ArmBlock {name}_tab{i}[] = {{\n")).collect();
     for (fi, chunk) in blocks.chunks(BLOCKS_PER_FILE).enumerate() {
@@ -171,6 +175,7 @@ fn main() {
                 let hook = if name == "arm9" { hooks.iter().position(|&h| h == ad) } else { None };
                 if ad == glyph_entry && ad != 0 { body.push_str("  rt_glyph_hook(c);\n"); }
                 if ad == glyph_exit && ad != 0 { body.push_str("  rt_glyph_done(c);\n"); }
+                if ad == save_lang && ad != 0 { body.push_str("  R[1] = rt_save_language(R[1]);\n"); }
                 match hook {
                     Some(k) if l.code.contains("r = a + b;") => body.push_str(&l.code.replace("r = a + b;", &format!("r = a + (b << cheat_shift[{k}]);"))),
                     _ => body.push_str(&l.code),

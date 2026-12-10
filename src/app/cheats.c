@@ -192,12 +192,11 @@ void cheats_apply(void) {
 }
 
 /* Language (European release): the game keeps its language in one byte of its option block (0x0209F7E3: 1 English, 2 French, 3 German, 4 Italian,
-   5 Spanish), set from the save file or in the game's own Options. Shortly after the start our setting is written there; later a change made by the
-   game (its Options menu, loading a save) is taken over as the new setting. force = 1 writes at once (Game > Language). Returns the language. */
-int cheats_language_tick(int language, int force) {
+   5 Spanish). Shortly after the start our setting is written there (loading a save writes it too: rt_save_language); later a change made by the
+   game itself is taken over as the new setting. Never written while the game runs otherwise: its texts are loaded per language. Returns the language. */
+int cheats_language_tick(int language) {
     static int primed, waited, last; uint8_t *b = ram + 0x9F7E3;
     if (memcmp(ram + 0x3FFE00 + 0xC, "BRPP", 4)) return language;
-    if (force) { *b = (uint8_t)language; last = language; primed = 1; return language; }
     if (!primed) { if (++waited >= 40) { *b = (uint8_t)language; last = language; primed = 1; } return language; }
     if (*b != last && *b >= 1 && *b <= 5) { last = *b; return *b; }
     return language;

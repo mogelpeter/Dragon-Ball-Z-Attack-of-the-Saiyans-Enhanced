@@ -16,10 +16,10 @@ static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); 
 static uint32_t rd32l(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
 static uint32_t rgb(uint16_t c) { uint32_t r = (c & 31) << 3, g = ((c >> 5) & 31) << 3, b = ((c >> 10) & 31) << 3; return (r << 16) | (g << 8) | b; }
 
-typedef struct { uint32_t col, col2; uint8_t prio, set, layer, layer2; } Px;   /* top pixel + the pixel below it (second blend target); layer 0-3 BG, 4 OBJ, 5 backdrop */
+typedef struct { uint32_t col, col2; uint8_t prio, set, layer, layer2, alpha; } Px;   /* top pixel + the pixel below it (second blend target); layer 0-3 BG, 4 OBJ, 5 backdrop */
 static void put(Px *p, uint32_t col, int prio, int layer) {
     if (p->set) { p->col2 = p->col; p->layer2 = p->layer; } else p->layer2 = 5;
-    p->col = col; p->prio = (uint8_t)prio; p->set = 1; p->layer = (uint8_t)layer;
+    p->col = col; p->prio = (uint8_t)prio; p->set = 1; p->layer = (uint8_t)layer; p->alpha = 31;
 }
 
 /* Extended palettes live in VRAM banks E-H; the game uploads them through LCDC addresses while the banks are in LCDC mode. */
@@ -81,7 +81,7 @@ static void draw_text_bg(Px *line, int y, int eng, int n, uint16_t cnt, uint32_t
 static void draw_3d(Px *line, int y, int prio) {
     for (int x = 0; x < 256; x++) {
         uint32_t c = gx_frame[y * 256 + x]; if (!(c >> 24)) continue;
-        if (!line[x].set || prio <= line[x].prio) put(&line[x], c & 0xFFFFFF, prio, 0);
+        if (!line[x].set || prio <= line[x].prio) { put(&line[x], c & 0xFFFFFF, prio, 0); if ((c >> 24) != 255) line[x].alpha = (uint8_t)(c >> 27); }
     }
 }
 
@@ -145,16 +145,22 @@ static void draw_obj(Px *line, int y, int eng, uint32_t dispcnt) {
             if (bpp8 && ((dispcnt >> 31) & 1)) { const uint8_t *ep = extpal_ptr(eng, 1, (uint32_t)pal * 0x200 + (uint32_t)idx * 2); c16 = ep ? rd16(ep) : rd16(g_pal + (eng ? 0x600 : 0x200) + idx * 2); }
             else { if (!bpp8) idx += pal * 16; c16 = rd16(g_pal + (eng ? 0x600 : 0x200) + idx * 2); }
             if (!line[sx].set || prio <= line[sx].prio) put(&line[sx], rgb(c16), prio, 4);
+            else if (line[sx].layer == 0 && line[sx].alpha < 31) { line[sx].col2 = rgb(c16); line[sx].layer2 = 4; }   /* an object seen through a translucent 3D pixel */
         }
     }
 }
 
 static uint8_t m3d[256 * 192], m3d_nt[256 * 192];                                  /* engine A: 1 where the visible pixel is the 3D layer (for the hi-res composition) */
-static void render_engine(uint32_t *fb, int eng) {
+static uint32_t under[256 * 192], under_nt[256 * 192], *under_out;                 /* ... the colour under it, 0xFF000000 | rgb where a translucent 3D pixel blends with it */
+static uint32_t mix3d(uint32_t c, uint32_t below, uint32_t a) {                      /* the DS blend of a translucent 3D pixel (alpha 0..31) */
+    uint32_t o = 0; for (int sh = 0; sh < 24; sh += 8) o |= ((((c >> sh) & 255) * (a + 1) + ((below >> sh) & 255) * (31 - a)) / 32) << sh;
+    return o;
+}
+static void render_rows(uint32_t *fb, int eng, int y0, int y1) {
     uint32_t regb = eng ? 0x1000 : 0;
     uint32_t dispcnt = rd32l(g_io + regb);
     int mode = (dispcnt >> 16) & 3;
-    for (int y = 0; y < 192; y++) {
+    for (int y = y0; y < y1; y++) {
         Px line[256]; memset(line, 0, sizeof line);
         uint32_t back = rgb(rd16(g_pal + (eng ? 0x400 : 0)));
         if (mode == 1) {
@@ -178,7 +184,13 @@ static void render_engine(uint32_t *fb, int eng) {
         uint32_t evb = (eva >> 8) & 31; eva &= 31; if (eva > 16) eva = 16; if (evb > 16) evb = 16; if (bly > 16) bly = 16;
         for (int x = 0; x < 256; x++) {
             uint32_t c = (mode == 0) ? 0xFFFFFF : (line[x].set ? line[x].col : back);
-            if (mode != 0 && bmode) {
+            int see3d = 0;
+            if (mode == 1 && (dispcnt & 8) && !eng && line[x].set && line[x].layer == 0) {   /* translucent 3D over a second target blends in every effect mode */
+                int l2 = line[x].layer2; uint32_t c2 = l2 == 5 ? back : line[x].col2;
+                if ((bld >> (8 + l2)) & 1) { see3d = 1; if (under_out) under_out[y * 256 + x] = 0xFF000000u | c2; if (line[x].alpha < 31) c = mix3d(c, c2, line[x].alpha); }
+            }
+            if (!eng && under_out && !see3d) under_out[y * 256 + x] = 0;
+            if (mode != 0 && bmode && !(see3d && line[x].alpha < 31)) {
                 int l1 = line[x].set ? line[x].layer : 5;
                 if ((bld >> l1) & 1) {
                     if (bmode == 1) {                              /* alpha blend with the next pixel below if it is a second target */
@@ -202,13 +214,40 @@ static void render_engine(uint32_t *fb, int eng) {
     }
 }
 
+/* both engines, in row bands on the thread pool: every row only reads the video state and writes its own pixels */
+#define ROW_BANDS 6
+static uint32_t *eng_fb[2];
+static void rows_job(int i, void *arg) { (void)arg; int e = i / ROW_BANDS, k = i % ROW_BANDS; render_rows(eng_fb[e], e, 192 * k / ROW_BANDS, 192 * (k + 1) / ROW_BANDS); }
+static void render_engines(uint32_t *fa, uint32_t *fb) { eng_fb[0] = fa; eng_fb[1] = fb; rt_par_run(rows_job, NULL, 2 * ROW_BANDS); }
+/* the hi-res picture of one engine, in row bands */
+typedef struct { const uint32_t *L, *un; const uint8_t *m; uint32_t *out; int hs, use3d; } Up;
+static void up_job(int k, void *arg) {
+    const Up *u = arg; int hs = u->hs, W = 256 * hs;
+    for (int y = 192 * k / 16; y < 192 * (k + 1) / 16; y++) for (int x = 0; x < 256; x++) {
+        uint32_t Lc = u->L[y * 256 + x], G3 = gx_frame[y * 256 + x], C3 = G3 & 0xFFFFFF, U = u->un[y * 256 + x]; int is3 = u->use3d && u->m[y * 256 + x];
+        if (is3 && U && (G3 >> 24) != 255) C3 = mix3d(C3, U, G3 >> 27);
+        for (int sy = 0; sy < hs; sy++) {
+            uint32_t *o_row = u->out + (size_t)(y * hs + sy) * W + x * hs; const uint32_t *h_row = is3 ? gx_hi + (size_t)(y * hs + sy) * W + x * hs : NULL;
+            for (int sx = 0; sx < hs; sx++) {
+                uint32_t o = Lc, H = is3 ? h_row[sx] : 0;
+                if (is3 && (H >> 24)) {
+                    if (U && (H >> 24) != 255) H = 0xFF000000u | mix3d(H & 0xFFFFFF, U, H >> 27);
+                    if (Lc == C3) o = H & 0xFFFFFF;
+                    else { o = 0; for (int sh = 0; sh < 24; sh += 8) { int h = (H >> sh) & 255, c3 = (C3 >> sh) & 255, l = (Lc >> sh) & 255; int v = c3 > 8 ? h * l / c3 : h + (l - c3); if (v < 0) v = 0; if (v > 255) v = 255; o |= (uint32_t)v << sh; } }
+                }
+                o_row[sx] = o;
+            }
+        }
+    }
+}
+
 /* Renders both engines into XRGB8888 buffers of 256x192; top/bottom follow POWCNT1. */
 void rt_render_screens(uint32_t *top, uint32_t *bottom) {
     rt_video_state(&g_io, &g_pal, &g_vram, &g_oam); g_banks = rt_vram_banks();
     if (!env_ready) { env_ready = 1; dbg_on = getenv("DBZ_DBG") != NULL; if (getenv("DBZ_LAYERS")) layer_mask = (uint32_t)strtoul(getenv("DBZ_LAYERS"), 0, 16); }
     static uint32_t a[256 * 192], b[256 * 192], a_nt[256 * 192], b_nt[256 * 192];
     rt_text_begin_frame(); text_canvas[0] = text_canvas[1] = -1;
-    skip_text = 0; m3d_out = m3d; render_engine(a, 0); render_engine(b, 1);
+    skip_text = 0; m3d_out = m3d; under_out = under; render_engines(a, b);
     uint32_t powcnt = rd16(g_io + 0x304);
     if (getenv("DBZ_REGS")) { fprintf(stderr, "[regs] powcnt %04X\n", powcnt); for (int e = 0; e < 2; e++) { uint32_t rb = e ? 0x1000 : 0; fprintf(stderr, "[regs] eng %c dispcnt %08X bgcnt %04X %04X %04X %04X\n", 'A' + e, rd32l(g_io + rb), rd16(g_io + rb + 8), rd16(g_io + rb + 10), rd16(g_io + rb + 12), rd16(g_io + rb + 14)); } }
     memcpy(top, (powcnt & 0x8000) ? a : b, sizeof a); memcpy(bottom, (powcnt & 0x8000) ? b : a, sizeof a);
@@ -218,26 +257,16 @@ void rt_render_screens(uint32_t *top, uint32_t *bottom) {
     int has3d = gx_scale > 1 && gx_hi, hs = has3d ? gx_scale : (hd_eng[0] || hd_eng[1]) ? 4 : 1;
     rt_hires_has[0] = rt_hires_has[1] = 0; rt_hires_scale = hs;
     if (hs > 1) {
-        if (hd_eng[0] || hd_eng[1]) { skip_text = 1; m3d_out = m3d_nt; render_engine(a_nt, 0); render_engine(b_nt, 1); skip_text = 0; }
+        if (hd_eng[0] || hd_eng[1]) { skip_text = 1; m3d_out = m3d_nt; under_out = under_nt; render_engines(a_nt, b_nt); skip_text = 0; }
         static uint32_t *hb[2]; static int hb_n;
         int W = 256 * hs;
         if (hb_n != hs) { free(hb[0]); free(hb[1]); hb[0] = malloc(4 * (size_t)W * 192 * hs); hb[1] = malloc(4 * (size_t)W * 192 * hs); hb_n = hs; }
         for (int e = 0; e < 2; e++) {
             int scr = (powcnt & 0x8000) ? e : 1 - e, use3d = e == 0 && has3d, usetext = hd_eng[e];
             if (!use3d && !usetext) continue;
-            const uint32_t *L = e ? (usetext ? b_nt : b) : (usetext ? a_nt : a); const uint8_t *m = (e == 0 && usetext) ? m3d_nt : m3d;
+            const uint32_t *L = e ? (usetext ? b_nt : b) : (usetext ? a_nt : a); const uint8_t *m = (e == 0 && usetext) ? m3d_nt : m3d; const uint32_t *un = (e == 0 && usetext) ? under_nt : under;
             uint32_t *out = hb[scr];
-            for (int y = 0; y < 192; y++) for (int x = 0; x < 256; x++) {
-                uint32_t Lc = L[y * 256 + x], C3 = gx_frame[y * 256 + x] & 0xFFFFFF; int is3 = use3d && m[y * 256 + x];
-                for (int sy = 0; sy < hs; sy++) for (int sx = 0; sx < hs; sx++) {
-                    uint32_t o = Lc, H = is3 ? gx_hi[(y * hs + sy) * W + x * hs + sx] : 0;
-                    if (is3 && (H >> 24)) {
-                        if (Lc == C3) o = H & 0xFFFFFF;
-                        else { o = 0; for (int sh = 0; sh < 24; sh += 8) { int h = (H >> sh) & 255, c3 = (C3 >> sh) & 255, l = (Lc >> sh) & 255; int v = c3 > 8 ? h * l / c3 : h + (l - c3); if (v < 0) v = 0; if (v > 255) v = 255; o |= (uint32_t)v << sh; } }
-                    }
-                    out[(y * hs + sy) * W + x * hs + sx] = o;
-                }
-            }
+            Up up = { L, un, m, out, hs, use3d }; rt_par_run(up_job, &up, 16);
             if (usetext) { uint32_t regb = e ? 0x1000 : 0; rt_text_draw(text_canvas[e], out, hs, e ? b : a, e ? b_nt : a_nt, rd16(g_io + regb + 0x14) & 0x1FF, rd16(g_io + regb + 0x16) & 0x1FF); }
             rt_hires_buf[scr] = out; rt_hires_has[scr] = 1;
         }

@@ -24,4 +24,4 @@ void cheats_toggle(int i);      /* flips a code (and saves cheats.ini) */
 void cheats_apply(void);        /* once per frame: runs every enabled code against main RAM */
 int cheats_active(void);
 const char *cheats_title(void);
-int cheats_language_tick(int language, int force);   /* keeps the game's language byte in step with the setting; returns the (maybe changed) language */
+int cheats_language_tick(int language);   /* keeps the game's language byte in step with the setting; returns the (maybe changed) language */

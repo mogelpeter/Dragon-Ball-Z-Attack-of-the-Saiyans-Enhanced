@@ -36,8 +36,8 @@ static Poly poly_a[MAXPOLY], poly_b[MAXPOLY];
 static Poly *polys = poly_a; static int npoly;               /* the list the game is filling */
 static Poly *rpolys = poly_b; static int rnpoly;             /* the list latched by SWAP_BUFFERS at VBlank: drawn at line 215, as the hardware does */
 static uint32_t rvp_x1, rvp_y1, rvp_x2 = 255, rvp_y2 = 191; static int raster_pending;   /* the viewport that goes with the latched list */
-uint32_t gx_frame[256 * 192];                              /* last completed frame: 0xAARRGGBB, A = 0 where nothing was drawn */
-int gx_scale = 1, gx_smooth = 0;                              /* Enhanced mode: render the 3D at gx_scale times the DS resolution, optionally with filtered textures */
+uint32_t gx_frame[256 * 192];                              /* last completed frame: 0xAARRGGBB, A = 0 where nothing was drawn, FF opaque, else the 5 bit alpha * 8 */
+int gx_scale = 1, gx_smooth = 0;                              /* Enhanced mode: render the 3D at gx_scale times the DS resolution, filtered textures (gx_smooth) only in the test harness for now */
 uint32_t *gx_hi;                                               /* the hi-res frame (0xAARRGGBB) when gx_scale > 1; gx_frame is then its 256x192 sample for the 2D compositor */
 static float *zbuf; static int buf_scale;
 static uint32_t *fbuf;                                         /* what the rasterizer writes: gx_frame at 1x, gx_hi otherwise */
@@ -167,7 +167,7 @@ static int texel(const Poly *p, int u, int v, uint16_t *c) {
     return 0;
 }
 
-/* ---- a tiny thread pool: par_run(fn, arg, n) runs fn(0..n-1) on worker threads (the caller takes part) and returns when all are done ---- */
+/* ---- a tiny thread pool (also used by render.c): rt_par_run(fn, arg, n) runs fn(0..n-1) on worker threads (the caller takes part) and returns when all are done ---- */
 #ifdef _WIN32
 #include <windows.h>
 typedef struct { void (*fn)(int, void *); void *arg; int next, n, done; } ParJob;
@@ -181,9 +181,9 @@ static DWORD WINAPI par_worker(LPVOID u) {
     }
     return 0;
 }
-static void par_run(void (*fn)(int, void *), void *arg, int n) {
+void rt_par_run(void (*fn)(int, void *), void *arg, int n) {
     if (!pj_nthreads) {
-        SYSTEM_INFO si; GetSystemInfo(&si); pj_nthreads = (int)si.dwNumberOfProcessors - 1; if (pj_nthreads > 7) pj_nthreads = 7; if (pj_nthreads < 1) pj_nthreads = 1;
+        SYSTEM_INFO si; GetSystemInfo(&si); pj_nthreads = (int)si.dwNumberOfProcessors - 1; if (pj_nthreads > 15) pj_nthreads = 15; if (pj_nthreads < 1) pj_nthreads = 1;
         pj_go = CreateSemaphoreW(NULL, 0, 64, NULL); pj_fin = CreateEventW(NULL, FALSE, FALSE, NULL);
         for (int i = 0; i < pj_nthreads; i++) CloseHandle(CreateThread(NULL, 0, par_worker, NULL, 0, NULL));
     }
@@ -197,7 +197,7 @@ static void par_run(void (*fn)(int, void *), void *arg, int n) {
 #include <unistd.h>
 typedef struct { void (*fn)(int, void *); void *arg; int i; } ParArg;
 static void *par_thunk(void *u) { ParArg *x = u; x->fn(x->i, x->arg); return NULL; }
-static void par_run(void (*fn)(int, void *), void *arg, int n) {            /* simple: one thread per band, joined at the end */
+void rt_par_run(void (*fn)(int, void *), void *arg, int n) {            /* simple: one thread per band, joined at the end */
     pthread_t th[64]; ParArg a[64]; if (n > 64) n = 64;
     for (int i = 1; i < n; i++) { a[i].fn = fn; a[i].arg = arg; a[i].i = i; pthread_create(&th[i], NULL, par_thunk, &a[i]); }
     fn(0, arg);
@@ -233,6 +233,12 @@ static inline int texel_c(TexCache *e, const Poly *p, int u, int v, uint16_t *c)
 /* ---------------------------------------------------------------- rasterizer ---- */
 typedef struct { double x, y, z, iw, r, g, b, s, t; } SV;      /* screen vertex, attributes pre-divided by w */
 
+static void uv_window(const Poly *p, int *u0, int *u1, int *v0, int *v1) {   /* the texels the polygon covers: first and last column / row */
+    double s0 = p->v[0].s, s1 = s0, t0 = p->v[0].t, t1 = t0;
+    for (int k = 1; k < p->n; k++) { s0 = fmin(s0, p->v[k].s); s1 = fmax(s1, p->v[k].s); t0 = fmin(t0, p->v[k].t); t1 = fmax(t1, p->v[k].t); }
+    *u0 = (int)floor(s0); *u1 = (int)ceil(s1) - 1; *v0 = (int)floor(t0); *v1 = (int)ceil(t1) - 1;
+    if (*u1 < *u0) *u1 = *u0; if (*v1 < *v0) *v1 = *v0;
+}
 static void raster_tri(const Poly *p, const SV *a, const SV *b, const SV *c, int front, int tex_on, int blend_on, TexCache *tce, int y_lo, int y_hi) {
     double area = (b->x - a->x) * (c->y - a->y) - (b->y - a->y) * (c->x - a->x);
     if (fabs(area) < 1e-9) return;
@@ -246,6 +252,7 @@ static void raster_tri(const Poly *p, const SV *a, const SV *b, const SV *c, int
     int sw = 8 << ((p->texparam >> 20) & 7), th = 8 << ((p->texparam >> 23) & 7);
     int rs = (p->texparam >> 16) & 1, rt = (p->texparam >> 17) & 1, fs = (p->texparam >> 18) & 1, ft = (p->texparam >> 19) & 1;
     (void)front;
+    int wu0 = 0, wu1 = 0, wv0 = 0, wv1 = 0; if (gx_smooth && cur_scale > 1) uv_window(p, &wu0, &wu1, &wv0, &wv1);
     for (int y = miny; y <= maxy; y++) for (int x = minx; x <= maxx; x++) {
         double px = x + 0.5, py = y + 0.5;
         double w0 = ((b->x - px) * (c->y - py) - (b->y - py) * (c->x - px)) * inva;
@@ -265,15 +272,24 @@ static void raster_tri(const Poly *p, const SV *a, const SV *b, const SV *c, int
             uint16_t tc; double tr, tg, tb;
             #define WRAPUV(uu, vv) do { if (rs) { int k = uu >= 0 ? uu / sw : -((-uu + sw - 1) / sw); int um = uu - k * sw; uu = (fs && (k & 1)) ? sw - 1 - um : um; } else { if (uu < 0) uu = 0; if (uu >= sw) uu = sw - 1; } \
                                        if (rt) { int k = vv >= 0 ? vv / th : -((-vv + th - 1) / th); int vm = vv - k * th; vv = (ft && (k & 1)) ? th - 1 - vm : vm; } else { if (vv < 0) vv = 0; if (vv >= th) vv = th - 1; } } while (0)
-            if (gx_smooth && cur_scale > 1) {                   /* Enhanced: bilinear filter of the four nearest texels, weighted by their alpha */
-                double fu = s - 0.5, fv = t - 0.5; int u0 = (int)floor(fu), v0 = (int)floor(fv); double ax = fu - u0, ay = fv - v0, sr = 0, sg = 0, sb = 0, sa = 0;
+            if (gx_smooth && cur_scale > 1) {                   /* Enhanced: bilinear filter of the colours of the four nearest texels */
+                /* Coverage is the nearest texel's, as on the DS: the sprites are 8x8 cells cut from sheets with transparent gaps, and a blended alpha made the
+                   cell borders half transparent (thin lines through every sprite). Only formats with a real alpha channel (A3I5, A5I3) blend it. */
+                double fu = s - 0.5, fv = t - 0.5; int u0 = (int)floor(fu), v0 = (int)floor(fv); double ax = fu - u0, ay = fv - v0, sr = 0, sg = 0, sb = 0, sw4 = 0, sa = 0;
+                int nu = (int)floor(s), nv = (int)floor(t), na = 0, fmt = (p->texparam >> 26) & 7;
+                if (nu < wu0) nu = wu0; if (nu > wu1) nu = wu1; if (nv < wv0) nv = wv0; if (nv > wv1) nv = wv1;
                 for (int k = 0; k < 4; k++) {
-                    int uu = u0 + (k & 1), vv = v0 + (k >> 1); double wgt = ((k & 1) ? ax : 1 - ax) * ((k >> 1) ? ay : 1 - ay); WRAPUV(uu, vv);
+                    int uu = u0 + (k & 1), vv = v0 + (k >> 1); double wgt = ((k & 1) ? ax : 1 - ax) * ((k >> 1) ? ay : 1 - ay);
+                    if (uu < wu0) uu = wu0; if (uu > wu1) uu = wu1; if (vv < wv0) vv = wv0; if (vv > wv1) vv = wv1;   /* stay inside the polygon's own cell of the sheet */
+                    int is_near = uu == nu && vv == nv;
+                    WRAPUV(uu, vv);
                     uint16_t c4; int a4 = texel_c(tce, p, uu, vv, &c4); double wa = wgt * a4;
-                    sr += (c4 & 31) * wa; sg += ((c4 >> 5) & 31) * wa; sb += ((c4 >> 10) & 31) * wa; sa += wa;
+                    if (is_near) na = a4;
+                    sr += (c4 & 31) * wa; sg += ((c4 >> 5) & 31) * wa; sb += ((c4 >> 10) & 31) * wa; sw4 += wa; sa += wa;
                 }
-                if (sa > 0) { tr = sr / sa / 31.0; tg = sg / sa / 31.0; tb = sb / sa / 31.0; } else { tr = tg = tb = 0; }
-                ta = (int)(sa + 0.5);
+                if (!na) { int uu = nu, vv = nv; WRAPUV(uu, vv); uint16_t c4; na = texel_c(tce, p, uu, vv, &c4); }   /* the nearest texel was not among the four (clamped) */
+                if (sw4 > 0) { tr = sr / sw4 / 31.0; tg = sg / sw4 / 31.0; tb = sb / sw4 / 31.0; } else { tr = tg = tb = 0; }
+                ta = (fmt == 1 || fmt == 6) ? (int)(sa + 0.5) : na;
             } else {
                 int u = (int)floor(s), v = (int)floor(t); WRAPUV(u, v);
                 ta = texel_c(tce, p, u, v, &tc);
@@ -286,11 +302,12 @@ static void raster_tri(const Poly *p, const SV *a, const SV *b, const SV *c, int
         if (r < 0) r = 0; if (r > 1) r = 1; if (g < 0) g = 0; if (g > 1) g = 1; if (bl < 0) bl = 0; if (bl > 1) bl = 1;
         uint32_t R = (uint32_t)(r * 255), G = (uint32_t)(g * 255), B = (uint32_t)(bl * 255);
         uint32_t old = fbuf[o];
-        if (pa < 31 && blend_on && (old >> 24)) {
-            uint32_t oa = (old >> 24) ? 1 : 0; (void)oa;
+        uint32_t oa = (old >> 24) == 255 ? 31 : (old >> 24) / 8, na = (uint32_t)pa;
+        if (pa < 31 && blend_on && oa) {                       /* blends with the 3D below; over nothing it keeps its alpha and the 2D engine blends it */
             R = (R * pa + ((old >> 16) & 255) * (31 - pa)) / 31; G = (G * pa + ((old >> 8) & 255) * (31 - pa)) / 31; B = (B * pa + (old & 255) * (31 - pa)) / 31;
+            if (oa > na) na = oa;
         }
-        fbuf[o] = 0xFF000000u | (R << 16) | (G << 8) | B;
+        fbuf[o] = (na >= 31 ? 0xFF000000u : na << 27) | (R << 16) | (G << 8) | B;
         if (pa >= 31 || ((p->attr >> 11) & 1)) zbuf[o] = (float)d;
     }
 }
@@ -312,9 +329,12 @@ static void clip_plane(Clip *c, int axis_z, int sign) {          /* keep points 
 }
 
 typedef struct { const Poly *p; SV a, b, c; int front; TexCache *tce; } Tri;
+#define GX_BANDS 16                                             /* horizontal bands rasterized in parallel (also at 1x: the 3D runs inside the frame budget) */
+static uint32_t clear_col; static float clear_z;
 static Tri *tris; static int ntri, captri, tri_tex_on, tri_blend_on;
 static void band_job(int band, void *arg) {                     /* every band sees all triangles in order, so the result equals the single-threaded one */
-    (void)arg; int bands = cur_scale > 1 ? 8 : 1, y0 = RH * band / bands, y1 = RH * (band + 1) / bands;
+    (void)arg; int y0 = RH * band / GX_BANDS, y1 = RH * (band + 1) / GX_BANDS;
+    for (int i = y0 * RW; i < y1 * RW; i++) { fbuf[i] = clear_col; zbuf[i] = clear_z; }      /* clearing the band is part of its job */
     for (int i = 0; i < ntri; i++) raster_tri(tris[i].p, &tris[i].a, &tris[i].b, &tris[i].c, tris[i].front, tri_tex_on, tri_blend_on, tris[i].tce, y0, y1);
 }
 static void render_pass(int S) {
@@ -322,8 +342,7 @@ static void render_pass(int S) {
     uint32_t cc = *(uint32_t *)(g_io + 0x350), cd = *(uint16_t *)(g_io + 0x354) & 0x7FFF;
     uint32_t ccol = cc & 0x7FFF, calpha = (cc >> 16) & 31;
     uint32_t bg = calpha ? (0xFF000000u | (((ccol & 31) * 255 / 31) << 16) | ((((ccol >> 5) & 31) * 255 / 31) << 8) | (((ccol >> 10) & 31) * 255 / 31)) : 0;
-    ntri = 0;
-    for (int i = 0; i < RW * RH; i++) { fbuf[i] = bg; zbuf[i] = cd / 32767.0f; }
+    ntri = 0; clear_col = bg; clear_z = cd / 32767.0f;
     uint32_t d3 = *(uint32_t *)(g_io + 0x60); int tex_on = d3 & 1, blend_on = (d3 >> 3) & 1;
     for (int pass = 0; pass < 2; pass++) for (int i = 0; i < rnpoly; i++) {
         Poly *p = &rpolys[i]; int alpha = (p->attr >> 16) & 31, trans = alpha > 0 && alpha < 31;
@@ -355,8 +374,7 @@ static void render_pass(int S) {
         }
     }
     tri_tex_on = tex_on; tri_blend_on = blend_on;
-    int bands = cur_scale > 1 ? 8 : 1;
-    if (bands == 1) band_job(0, NULL); else par_run(band_job, NULL, bands);
+    rt_par_run(band_job, NULL, GX_BANDS);
 }
 
 static void render_frame(void) {

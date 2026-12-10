@@ -75,7 +75,7 @@ static void sync_menu(void) {
     menu_check(MI_PAUSE, paused); menu_check(MI_TURBO, turbo); menu_check(MI_MUTE, g_set.mute);
     static const int vols[5] = { 100, 75, 50, 25, 0 };
     for (int i = 0; i < 5; i++) menu_check(MI_VOL0 + i, g_set.volume == vols[i]);
-    menu_check(MI_CLASSIC, g_set.res3d == 1); menu_check(MI_ENHANCED, g_set.res3d > 1); menu_check(MI_RES1, g_set.res3d == 1); menu_check(MI_RES2, g_set.res3d == 2); menu_check(MI_RES4, g_set.res3d == 4); menu_check(MI_RES8, g_set.res3d == 8); menu_check(MI_TEXSMOOTH, g_set.tex_smooth); menu_check(MI_HDTEXT, g_set.hd_text); menu_check(MI_SMOOTH, g_set.smooth);
+    menu_check(MI_CLASSIC, g_set.res3d == 1); menu_check(MI_ENHANCED, g_set.res3d > 1); menu_check(MI_RES1, g_set.res3d == 1); menu_check(MI_RES2, g_set.res3d == 2); menu_check(MI_RES4, g_set.res3d == 4); menu_check(MI_RES8, g_set.res3d == 8); menu_check(MI_HDTEXT, g_set.hd_text); menu_check(MI_SMOOTH, g_set.smooth);
     menu_check(MI_STACKED, g_set.layout == LAYOUT_STACKED); menu_check(MI_SIDE, g_set.layout == LAYOUT_SIDE); menu_check(MI_WIDE, g_set.layout == LAYOUT_WIDE);
     for (int i = 0; i < 4; i++) { menu_check(MI_WCORNER + i, g_set.wide_corner == i); static const int o[4] = { 100, 75, 50, 25 }; menu_check(MI_WOP + i, g_set.wide_opacity == o[i]); }
     for (int i = 0; i < 3; i++) { static const int z[3] = { 25, 33, 50 }; menu_check(MI_WSIZE + i, g_set.wide_size == z[i]); }
@@ -168,9 +168,9 @@ static void bug_report(void) {
     snprintf(p, sizeof p, "%s/%s", dir, ts); SDL_CreateDirectory(p);
     char f[860]; snprintf(f, sizeof f, "%s/screenshot.png", p); screenshot_to(f);
     char info[3000]; int n = snprintf(info, sizeof info,
-        "Game: %s %s\nGame code: %.4s, save slot %d, language %d\nPlatform: %s\nARM9 pc %08X, frame %u\n\nSettings: layout=%d scale=%d integer=%d smooth=%d fullscreen=%d swap=%d res3d=%d hd_text=%d tex_smooth=%d\n",
+        "Game: %s %s\nGame code: %.4s, save slot %d, language %d\nPlatform: %s\nARM9 pc %08X, frame %u\n\nSettings: layout=%d scale=%d integer=%d smooth=%d fullscreen=%d swap=%d res3d=%d hd_text=%d\n",
         APP_TITLE, APP_VERSION, ram + 0x3FFE00 + 0xC, g_set.save_slot, g_set.language, SDL_GetPlatform(), (unsigned)arm9_ctx.pc, (unsigned)gx_frames,
-        g_set.layout, g_set.window_scale, g_set.integer_scaling, g_set.smooth, g_set.fullscreen, g_set.swap_screens, g_set.res3d, g_set.hd_text, g_set.tex_smooth);
+        g_set.layout, g_set.window_scale, g_set.integer_scaling, g_set.smooth, g_set.fullscreen, g_set.swap_screens, g_set.res3d, g_set.hd_text);
     n += snprintf(info + n, sizeof info - n, "Cheats on:"); int any = 0;
     for (int i = 0; i < g_ncheats && n < (int)sizeof info - 120; i++) if (g_cheats[i].on) { n += snprintf(info + n, sizeof info - n, "%s %s", any ? "," : "", g_cheats[i].name); any = 1; }
     if (!any) n += snprintf(info + n, sizeof info - n, " none");
@@ -400,7 +400,6 @@ static void handle(int id) {
     case MI_RES2: g_set.res3d = 2; break;
     case MI_RES4: g_set.res3d = 4; break;
     case MI_RES8: g_set.res3d = 8; break;
-    case MI_TEXSMOOTH: g_set.tex_smooth = !g_set.tex_smooth; break;
     case MI_HDTEXT: g_set.hd_text = !g_set.hd_text; break;
     case MI_SWAP: g_set.swap_screens = !g_set.swap_screens; break;
     case MI_INTEGER: g_set.integer_scaling = !g_set.integer_scaling; apply_layout(0); break;
@@ -421,7 +420,8 @@ static void handle(int id) {
             int l = id - MI_LANG1 + 1;
             if (!is_eu()) { menu_message(win, "Language", "The USA release only has English. The European release has English, French, German, Italian and Spanish (run the installer again with the European ROM)."); break; }
             if (l == g_set.language) break;
-            g_set.language = l; cheats_language_tick(l, 1);                         /* takes effect at once; the game keeps it in its save */
+            /* the game loads its texts once per language: changing the language byte while it runs garbles them, so a new language needs a restart */
+            if (menu_confirm(win, "Language", "The game restarts to switch the language. Anything that is not saved in the game is lost. Restart now?")) { rt_eeprom_flush(); g_set.language = l; settings_save(); menu_relaunch(); running = 0; }
             break;
         }
         if (id >= MI_VOL0 && id < MI_VOL0 + 5) { static const int v[5] = { 100, 75, 50, 25, 0 }; g_set.volume = v[id - MI_VOL0]; g_set.mute = 0; }
@@ -611,9 +611,9 @@ int main(int argc, char **argv) {
         touch_down = mouse && !idle;
         if (!idle) {
             uint16_t ext; host_keys = poll_keys(&ext); host_ext = ext;
-            gx_scale = g_set.res3d; gx_smooth = g_set.tex_smooth; rt_hd_text = g_set.hd_text;
+            gx_scale = g_set.res3d; gx_smooth = 0;  /* smooth textures are switched off for now: the DS look of the sprites is kept */ rt_hd_text = g_set.hd_text;
             run_frame(); cheats_apply();
-            { int l = cheats_language_tick(g_set.language, 0); if (l != g_set.language) { g_set.language = l; settings_save(); sync_menu(); } }
+            { int l = cheats_language_tick(g_set.language); if (l != g_set.language) { g_set.language = rt_language = l; settings_save(); sync_menu(); } }
             if (++save_tick >= 120) { save_tick = 0; rt_eeprom_flush(); }          /* a crash never loses more than ~2 s of saving */
         }
         audio_pump(idle);

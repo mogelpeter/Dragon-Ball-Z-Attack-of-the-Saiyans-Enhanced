@@ -44,7 +44,6 @@ const MenuItem g_menu_items[] = {
             IT(MI_RES4, "4x", NULL),
             IT(MI_RES8, "8x (needs a fast PC)", NULL),
         END,
-        IT(MI_TEXSMOOTH, "Smooth &textures (Enhanced)", NULL),
         IT(MI_HDTEXT, "&HD text (Enhanced)", NULL),
         IT(MI_SMOOTH, "&Smooth scaling", NULL),
     END,

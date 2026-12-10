@@ -276,3 +276,4 @@ void auxspi_write(int cpu, uint32_t off, uint32_t v, int size) {
 }
 
 int rt_language = 1;
+uint32_t rt_save_language(uint32_t lang) { (void)lang; return (uint32_t)(rt_language >= 1 && rt_language <= 5 ? rt_language : 1); }

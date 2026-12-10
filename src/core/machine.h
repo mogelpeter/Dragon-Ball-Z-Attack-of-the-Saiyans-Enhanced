@@ -78,6 +78,7 @@ uint32_t gx_read(uint32_t off);
 void gx_vblank(void);
 void gx_render_line(void);
 int gx_irq_mode(void);
+void rt_par_run(void (*fn)(int, void *), void *arg, int n);   /* gx.c: runs fn(0..n-1) on a small thread pool, returns when all are done */
 extern int gx_scale, gx_smooth;           /* Enhanced mode: 3D at gx_scale x the DS resolution (1, 2, 4, 8), filtered textures */
 extern uint32_t *gx_hi;                  /* the hi-res 3D frame when gx_scale > 1 */
 extern uint32_t *rt_hires_buf[2]; extern int rt_hires_scale, rt_hires_has[2];   /* after rt_render_screens: the screens that have a hi-res picture (3D layer / HD text): size 256 * scale x 192 * scale */
