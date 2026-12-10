@@ -32,7 +32,10 @@ static uint32_t vp_x1, vp_y1, vp_x2 = 255, vp_y2 = 191;
 static int swap_pending;
 static uint32_t gxstat_irq, gxstat_err;
 #define MAXPOLY 4096
-static Poly polys[MAXPOLY]; static int npoly;
+static Poly poly_a[MAXPOLY], poly_b[MAXPOLY];
+static Poly *polys = poly_a; static int npoly;               /* the list the game is filling */
+static Poly *rpolys = poly_b; static int rnpoly;             /* the list latched by SWAP_BUFFERS at VBlank: drawn at line 215, as the hardware does */
+static uint32_t rvp_x1, rvp_y1, rvp_x2 = 255, rvp_y2 = 191; static int raster_pending;   /* the viewport that goes with the latched list */
 uint32_t gx_frame[256 * 192];                              /* last completed frame: 0xAARRGGBB, A = 0 where nothing was drawn */
 int gx_scale = 1, gx_smooth = 0;                              /* Enhanced mode: render the 3D at gx_scale times the DS resolution, optionally with filtered textures */
 uint32_t *gx_hi;                                               /* the hi-res frame (0xAARRGGBB) when gx_scale > 1; gx_frame is then its 256x192 sample for the 2D compositor */
@@ -322,8 +325,8 @@ static void render_pass(int S) {
     ntri = 0;
     for (int i = 0; i < RW * RH; i++) { fbuf[i] = bg; zbuf[i] = cd / 32767.0f; }
     uint32_t d3 = *(uint32_t *)(g_io + 0x60); int tex_on = d3 & 1, blend_on = (d3 >> 3) & 1;
-    for (int pass = 0; pass < 2; pass++) for (int i = 0; i < npoly; i++) {
-        Poly *p = &polys[i]; int alpha = (p->attr >> 16) & 31, trans = alpha > 0 && alpha < 31;
+    for (int pass = 0; pass < 2; pass++) for (int i = 0; i < rnpoly; i++) {
+        Poly *p = &rpolys[i]; int alpha = (p->attr >> 16) & 31, trans = alpha > 0 && alpha < 31;
         if (trans != pass) continue;
         Clip c; c.n = p->n; memcpy(c.v, p->v, p->n * sizeof(Vtx));
         clip_plane(&c, 2, 0); if (c.n < 3) continue;
@@ -333,8 +336,8 @@ static void render_pass(int S) {
         for (int k = 0; k < c.n; k++) {
             const Vtx *v = &c.v[k]; double iw = 1.0 / v->w;
             double xn = v->x * iw, yn = v->y * iw;
-            s[k].x = cur_scale * (vp_x1 + (xn + 1) * 0.5 * (double)(vp_x2 - vp_x1 + 1));
-            s[k].y = cur_scale * (191.0 - (vp_y1 + (yn + 1) * 0.5 * (double)(vp_y2 - vp_y1 + 1)));
+            s[k].x = cur_scale * (rvp_x1 + (xn + 1) * 0.5 * (double)(rvp_x2 - rvp_x1 + 1));
+            s[k].y = cur_scale * (191.0 - (rvp_y1 + (yn + 1) * 0.5 * (double)(rvp_y2 - rvp_y1 + 1)));
             s[k].z = v->z * iw; s[k].iw = iw; s[k].r = v->r * iw; s[k].g = v->g * iw; s[k].b = v->b * iw; s[k].s = v->s * iw; s[k].t = v->t * iw;
         }
         double area = 0; for (int k = 0; k < c.n; k++) { const SV *a = &s[k], *b = &s[(k + 1) % c.n]; area += a->x * b->y - b->x * a->y; }
@@ -440,18 +443,28 @@ void gx_write_port(uint32_t off, uint32_t v) {                 /* direct command
     feed(c, v);
 }
 
+/* SWAP_BUFFERS takes effect at the start of VBlank: the finished polygon list (and its viewport) is latched and the game
+   starts filling the other list. The picture is drawn later, at line 215, as on the hardware (GBATEK: rendering starts
+   48 lines before the display): the game uploads the textures that belong to the list in its VBlank handler, so a
+   picture drawn at line 192 showed the new shapes with the previous frame's textures. */
 void gx_vblank(void) {                                         /* called at the start of VBlank: finish a pending SWAP_BUFFERS */
     if (swap_pending) {
-        swap_pending = 0; rt_video_state(&g_io, &g_pal, &g_vram, &g_oam); g_vram = rt_vram_banks();
-        render_frame();
-        static int dbg = -1; if (dbg < 0) dbg = getenv("DBZ_GXDBG") != NULL;
-        if (dbg && (gx_frames % 100) == 0) {
-            int px = 0; for (int i = 0; i < 256 * 192; i++) if ((gx_frame[i] & 0xFFFFFF)) px++;
-            fprintf(stderr, "[gx] frame %d polys %d lit px %d dispcnt %08X d3 %08X vramcnt %02X %02X %02X %02X %02X %02X %02X vp %u,%u-%u,%u\n", gx_frames, npoly, px, *(uint32_t *)g_io, *(uint32_t *)(g_io + 0x60), g_io[0x240], g_io[0x241], g_io[0x242], g_io[0x243], g_io[0x244], g_io[0x245], g_io[0x246], vp_x1, vp_y1, vp_x2, vp_y2);
-            for (int i = 0; i < npoly && i < 3; i++) { Poly *q = &polys[i]; fprintf(stderr, "  poly %d n%d attr %08X tex %08X pltt %X:", i, q->n, q->attr, q->texparam, q->pltt); for (int k = 0; k < q->n; k++) fprintf(stderr, " (%.2f %.2f %.2f w%.2f | %.1f %.1f)", q->v[k].x, q->v[k].y, q->v[k].z, q->v[k].w, q->v[k].s, q->v[k].t); fprintf(stderr, "\n"); }
-        }
-        gx_frames++; npoly = 0; sp_pos = 0;
+        swap_pending = 0;
+        Poly *t = polys; polys = rpolys; rpolys = t; rnpoly = npoly; npoly = 0; sp_pos = 0;
+        rvp_x1 = vp_x1; rvp_y1 = vp_y1; rvp_x2 = vp_x2; rvp_y2 = vp_y2; raster_pending = 1;
     }
+}
+void gx_render_line(void) {                                    /* called at line 215: draw the latched list */
+    if (!raster_pending) return;
+    raster_pending = 0; rt_video_state(&g_io, &g_pal, &g_vram, &g_oam); g_vram = rt_vram_banks();
+    render_frame();
+    static int dbg = -1; if (dbg < 0) dbg = getenv("DBZ_GXDBG") != NULL;
+    if (dbg && (gx_frames % 100) == 0) {
+        int px = 0; for (int i = 0; i < 256 * 192; i++) if ((gx_frame[i] & 0xFFFFFF)) px++;
+        fprintf(stderr, "[gx] frame %d polys %d lit px %d dispcnt %08X d3 %08X vramcnt %02X %02X %02X %02X %02X %02X %02X vp %u,%u-%u,%u\n", gx_frames, rnpoly, px, *(uint32_t *)g_io, *(uint32_t *)(g_io + 0x60), g_io[0x240], g_io[0x241], g_io[0x242], g_io[0x243], g_io[0x244], g_io[0x245], g_io[0x246], vp_x1, vp_y1, vp_x2, vp_y2);
+        for (int i = 0; i < rnpoly && i < 3; i++) { Poly *q = &rpolys[i]; fprintf(stderr, "  poly %d n%d attr %08X tex %08X pltt %X:", i, q->n, q->attr, q->texparam, q->pltt); for (int k = 0; k < q->n; k++) fprintf(stderr, " (%.2f %.2f %.2f w%.2f | %.1f %.1f)", q->v[k].x, q->v[k].y, q->v[k].z, q->v[k].w, q->v[k].s, q->v[k].t); fprintf(stderr, "\n"); }
+    }
+    gx_frames++;
 }
 
 uint32_t gx_read(uint32_t off) {

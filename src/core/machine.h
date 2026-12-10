@@ -76,6 +76,7 @@ void gx_write_port(uint32_t off, uint32_t v);
 void gx_write_stat(uint32_t v);
 uint32_t gx_read(uint32_t off);
 void gx_vblank(void);
+void gx_render_line(void);
 int gx_irq_mode(void);
 extern int gx_scale, gx_smooth;           /* Enhanced mode: 3D at gx_scale x the DS resolution (1, 2, 4, 8), filtered textures */
 extern uint32_t *gx_hi;                  /* the hi-res 3D frame when gx_scale > 1 */
