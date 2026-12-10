@@ -67,6 +67,7 @@ uint32_t timers_read(int cpu, uint32_t off);
 /* ---- audio.c ---- */
 void audio_tick(void);
 int audio_drain(int16_t *dst, int max_frames);
+void audio_key(int n, int on);                                 /* a sound channel was switched off / on (audio.c) */
 
 /* ---- gx.c (3D engine) ---- */
 void gx_reset(void);
