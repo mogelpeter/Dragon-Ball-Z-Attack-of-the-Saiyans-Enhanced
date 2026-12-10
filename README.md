@@ -156,6 +156,8 @@ Needs Rust (MSVC), the Visual Studio C++ build tools, LLVM (clang) and the SDL3 
 
 ## Credits
 
+Thanks to **[@Davidovariel6](https://github.com/Davidovariel6)** for contributing fixes: the sound core (the console's volume table, lost notes, ADPCM), the audio output that no longer breaks up, and the 3D picture timing that removes the garbled battle sprite frames ([#1](https://github.com/mogelpeter/Dragon-Ball-Z-Attack-of-the-Saiyans-Enhanced/pull/1), [#2](https://github.com/mogelpeter/Dragon-Ball-Z-Attack-of-the-Saiyans-Enhanced/pull/2), [#3](https://github.com/mogelpeter/Dragon-Ball-Z-Attack-of-the-Saiyans-Enhanced/pull/3)).
+
 Big thanks to **[sackchief](https://github.com/sackchief)** and his **[DQIX Enhanced](https://github.com/sackchief/dqix-enhanced)** project (the Dragon Quest IX recompilation). It was the model this project orients itself on; no code of it is used here, but these ideas and features were taken from it as a guide:
 
 - the whole approach: recompile the game's own ARM code to C and build it on your PC from your own cartridge dump, with a modern window around it;
