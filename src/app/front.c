@@ -110,11 +110,49 @@ static void screenshot(void) {
     snprintf(path, sizeof path, "%s/dbz-%s.png", dir, ts); screenshot_to(path);
 }
 static void audio_apply(void) { if (astream) SDL_SetAudioStreamGain(astream, g_set.mute ? 0.0f : g_set.volume / 100.0f); }
+/* The sound card takes audio in blocks at its own pace, the game makes one frame of it (16.7 ms) at a time. With nothing
+   queued ahead, every block that was asked for just before a frame arrived came up short: a gap, many times a second.
+   So a cushion is kept queued (au_target): it is filled with silence when playback starts and once after an underrun,
+   and the playback speed follows the queue (within 0.8 percent) so the cushion neither drains nor grows when the PC's
+   two clocks (sound card, timer) differ. */
+#include <math.h>
+static SDL_AtomicInt au_under_n, au_live;                      /* written by the audio thread: the device asked for more than was queued */
+static int au_target = 2294, au_under_seen; static float au_ratio = 1.0f;
+static void SDLCALL au_get_cb(void *ud, SDL_AudioStream *st, int additional, int total) {
+    (void)ud; (void)st; (void)total;
+    if (additional > 0 && SDL_GetAtomicInt(&au_live)) SDL_AddAtomicInt(&au_under_n, 1);
+}
+static void audio_open(void) {
+    SDL_AudioSpec spec = { SDL_AUDIO_S16, 2, 32768 }; astream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
+    if (!astream) { fprintf(stderr, "audio: %s\n", SDL_GetError()); return; }
+    SDL_AudioSpec dev; int fr = 0, chunk = 0, ms = g_set.audio_latency_ms;
+    if (SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(astream), &dev, &fr) && dev.freq > 0) chunk = (int)((Sint64)fr * 32768 / dev.freq);
+    if (ms <= 0) { ms = chunk * 2000 / 32768 + 40; if (ms < 70) ms = 70; if (ms > 200) ms = 200; }   /* automatic: two device blocks + two frames */
+    if (getenv("DBZ_AUDIO_MS")) ms = atoi(getenv("DBZ_AUDIO_MS"));
+    au_target = ms * 32768 / 1000;
+    SDL_SetAudioStreamGetCallback(astream, au_get_cb, NULL);
+    audio_apply(); SDL_ResumeAudioStreamDevice(astream);
+}
 static void audio_pump(int idle) {
-    static int16_t buf[4096 * 2];
+    static int16_t buf[4096 * 2]; static const int16_t zero[1024 * 2]; static int live; static double q_avg;
     int n = audio_drain(buf, 4096);
-    if (!astream || idle || turbo) return;                       /* paused / fast forward: drop the samples */
-    if (SDL_GetAudioStreamQueued(astream) < 32768 * 4 / 4) SDL_PutAudioStreamData(astream, buf, n * 4);   /* keep at most ~250 ms queued */
+    if (!astream) return;
+    if (idle || turbo) {                                         /* paused / fast forward: drop the samples */
+        if (live) { live = 0; SDL_SetAtomicInt(&au_live, 0); SDL_ClearAudioStream(astream); }
+        return;
+    }
+    int under = SDL_GetAtomicInt(&au_under_n), q = SDL_GetAudioStreamQueued(astream) / 4;
+    if (!live || under != au_under_seen || q > au_target * 3) { /* start, an underrun, or far too much queued: back to the cushion */
+        if (q > au_target * 3) { SDL_ClearAudioStream(astream); q = 0; }
+        for (int need = au_target - q; need > 0; need -= 1024) SDL_PutAudioStreamData(astream, zero, (need < 1024 ? need : 1024) * 4);
+        au_under_seen = SDL_GetAtomicInt(&au_under_n);
+        live = 1; q_avg = au_target; au_ratio = 1.0f; SDL_SetAudioStreamFrequencyRatio(astream, 1.0f); SDL_SetAtomicInt(&au_live, 1);
+    }
+    SDL_PutAudioStreamData(astream, buf, n * 4);
+    q = SDL_GetAudioStreamQueued(astream) / 4;
+    q_avg += (q - q_avg) * 0.02;                                 /* about a second of smoothing */
+    double r = 1.0 + (q_avg - au_target) / (double)au_target * 0.04; if (r > 1.008) r = 1.008; if (r < 0.992) r = 0.992;
+    if (fabs(r - (double)au_ratio) > 0.0002) { au_ratio = (float)r; SDL_SetAudioStreamFrequencyRatio(astream, au_ratio); }
 }
 
 static void url_enc(const char *in, char *out, size_t n) {          /* percent-encoding for the prefilled issue */
@@ -504,8 +542,7 @@ int main(int argc, char **argv) {
     if (!ren) { fprintf(stderr, "window/renderer: %s\n", SDL_GetError()); return 3; }
     menu_init(win);
     for (int i = 0; i < 2; i++) tex[i] = SDL_CreateTexture(ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, 256, 192);
-    { SDL_AudioSpec spec = { SDL_AUDIO_S16, 2, 32768 }; astream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
-      if (astream) { audio_apply(); SDL_ResumeAudioStreamDevice(astream); } else fprintf(stderr, "audio: %s\n", SDL_GetError()); }
+    audio_open();
     apply_layout(1); sync_menu(); ch_load();
     { char sp[800], buf[400] = { 0 }; snprintf(sp, sizeof sp, "%s../update/status.txt", base); FILE *f = fopen(sp, "r");      /* an update that failed while the game was closed */
       if (f) { size_t n = fread(buf, 1, sizeof buf - 1, f); fclose(f); buf[n] = 0;

@@ -46,7 +46,7 @@ static void fw_build(void) {
 }
 
 /* ---- BIOS tables (SWI 0x1A-0x1C return pointers into BIOS ROM). We have no BIOS image, so the tables are regenerated:
-   sine = quarter wave (64 x u16), pitch = 2^(i/768) fractional part (768 x u16), volume = ~90 dB curve (724 x u8, approximation). ---- */
+   sine = quarter wave (64 x u16), pitch = 2^(i/768) fractional part (768 x u16), volume = the console's table (724 x u8, see below). ---- */
 static uint8_t bios7[0x4000];
 #define BIOS_SINE 0x1000u
 #define BIOS_PITCH 0x1100u
@@ -54,7 +54,16 @@ static uint8_t bios7[0x4000];
 static void bios_tables(void) {
     for (int i = 0; i < 64; i++) { uint16_t v = (uint16_t)lround(sin(i * 3.14159265358979323846 / 128.0) * 32768.0); memcpy(bios7 + BIOS_SINE + 2 * i, &v, 2); }
     for (int i = 0; i < 768; i++) { uint16_t v = (uint16_t)lround((pow(2.0, i / 768.0) - 1.0) * 65536.0); memcpy(bios7 + BIOS_PITCH + 2 * i, &v, 2); }
-    for (int i = 0; i < 724; i++) bios7[BIOS_VOLUME + i] = (uint8_t)lround(127.0 * pow(10.0, (i - 723) * 90.0 / 723.0 / 20.0));
+    /* The volume table as the console has it: index = 723 + volume in 0.1 dB steps. It is not one smooth curve: the sound
+       driver switches the channel's divider to /2 below -6 dB, /4 below -12 dB and /16 below -24 dB, and the table holds the
+       value times 2, 4 and 16 in those ranges. With a smooth curve every note under -6 dB came out 2 to 16 times too quiet
+       (a note that fades dropped away in steps: sound that cuts in and out). Checked equal to the table of the open-source
+       replacement BIOS that melonDS ships (all 724 entries). */
+    for (int i = 0; i < 724; i++) {
+        double v = 128.0 * (i < 483 ? 16 : i < 603 ? 4 : i < 663 ? 2 : 1) * pow(10.0, (i - 723) / 200.0); long r = lround(v);
+        bios7[BIOS_VOLUME + i] = (uint8_t)(r > 127 ? 127 : r);
+    }
+    bios7[BIOS_VOLUME + 602] = bios7[BIOS_VOLUME + 662] = bios7[BIOS_VOLUME + 722] = 126;
 }
 
 /* ---- memory map ---- */
@@ -187,6 +196,12 @@ static void io_write(uint32_t a, uint32_t v, int size) {
         return;
     }
     if (off == 0x214 && size == 4) { uint32_t f; memcpy(&f, io7 + 0x214, 4); f &= ~v; memcpy(io7 + 0x214, &f, 4); return; }
+    if (off >= 0x400 && off < 0x500) {                           /* sound channel registers: tell the mixer when a channel is switched off or on */
+        uint32_t n = (off - 0x400) >> 4, o, w; memcpy(&o, io7 + 0x400 + n * 16, 4);
+        memcpy(io7 + off, &v, size); memcpy(&w, io7 + 0x400 + n * 16, 4);
+        if ((o ^ w) & 0x80000000u) audio_key((int)n, (int)(w >> 31));
+        return;
+    }
     memcpy(io7 + off, &v, size);
     if (off >= 0xB0 && off < 0xE0) dma_write_hook(1, off, size);
 }

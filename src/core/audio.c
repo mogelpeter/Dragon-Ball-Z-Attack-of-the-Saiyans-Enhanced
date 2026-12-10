@@ -13,8 +13,17 @@ uint32_t a7_rd8(uint32_t a);
 static int16_t out[BUF * 2]; static int nout;
 static double acc;
 
-typedef struct { int active; double phase; int64_t pos; int pred, idx, lpred, lidx; uint32_t lfsr; int16_t cur; int have; } Chan;
+typedef struct { int active; double phase; int64_t pos; int pred, idx, lpred, lidx; uint32_t lfsr; int16_t cur; int have; int offed; } Chan;
 static Chan ch[16];
+/* A write that switches a channel off or on (arm7.c). The mixer used to notice a new note only by looking at the
+   register once per output sample: a channel that the game's sound driver stopped and started again at once (a new
+   note on a channel that was still sounding) never restarted, it went on from the old position, which for a one-shot
+   sample is past its end: the note was lost. Now the stop is taken at the write. */
+void audio_key(int n, int on) {
+    Chan *c = &ch[n & 15];
+    if (!on) { if (c->active) c->offed = 1; c->active = 0; }
+    else c->offed = 0;
+}
 
 static const int8_t idx_tab[8] = { -1, -1, -1, -1, 2, 4, 6, 8 };
 static const uint16_t step_tab[89] = { 7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767 };
@@ -23,9 +32,10 @@ static uint32_t rd32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16
 static int16_t rd16s(uint32_t a) { return (int16_t)(a7_rd8(a) | (a7_rd8(a + 1) << 8)); }
 
 static void adpcm_step(Chan *c, int nib) {
-    int step = step_tab[c->idx], diff = step >> 3;
-    if (nib & 1) diff += step >> 2; if (nib & 2) diff += step >> 1; if (nib & 4) diff += step;
-    c->pred += (nib & 8) ? -diff : diff; if (c->pred > 32767) c->pred = 32767; if (c->pred < -32768) c->pred = -32768;
+    /* the DS computes the step in one go (GBATEK); adding step/8 + step/4 + step/2 + step rounds every part down and
+       makes quiet (small-step) samples decode too small */
+    int step = step_tab[c->idx], diff = ((nib & 7) * 2 + 1) * step / 8;
+    c->pred += (nib & 8) ? -diff : diff; if (c->pred > 32767) c->pred = 32767; if (c->pred < -32767) c->pred = -32767;
     c->idx += idx_tab[nib & 7]; if (c->idx < 0) c->idx = 0; if (c->idx > 88) c->idx = 88;
 }
 
@@ -55,12 +65,13 @@ static void mix_one(void) {
     int64_t l = 0, r = 0;
     for (int n = 0; n < 16; n++) {
         uint8_t *R = io + 0x400 + n * 16; uint32_t cnt = rd32(R); Chan *c = &ch[n];
+        c->offed = 0;
         if (!(cnt & 0x80000000u)) { c->active = 0; continue; }
         uint32_t sad = rd32(R + 4) & 0x07FFFFFF, tmr = R[8] | (R[9] << 8), pnt = R[10] | (R[11] << 8), len = rd32(R + 12) & 0x3FFFFF;
         int fmt = (cnt >> 29) & 3;
         if (!c->active) {                                       /* start */
             c->active = 1; c->phase = 0; c->pos = 0; c->have = 0; c->lfsr = 0x7FFF;
-            if (fmt == 2) { c->pred = (int16_t)(a7_rd8(sad) | (a7_rd8(sad + 1) << 8)); c->idx = a7_rd8(sad + 2) & 127; if (c->idx > 88) c->idx = 88; }
+            if (fmt == 2) { c->pred = (int16_t)(a7_rd8(sad) | (a7_rd8(sad + 1) << 8)); c->idx = a7_rd8(sad + 2) & 127; if (c->idx > 88) c->idx = 88; c->lpred = c->pred; c->lidx = c->idx; }
         }
         if (n < 8 && fmt == 3) continue;
         if (n < 8 && fmt != 3 && len + pnt == 0) { R[3] &= 0x7F; c->active = 0; continue; }

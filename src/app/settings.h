@@ -25,6 +25,7 @@ typedef struct {
     int update_check;           /* look for a new version when the game starts */
     int save_slot;              /* 1..5: which save file (dbz.sav, dbz-slot2.sav ...) */
     int pause_unfocused;        /* pause while the window is in the background */
+    int audio_latency_ms;       /* audio kept queued ahead of the sound card; 0 = automatic (about 70-100 ms) */
     char rom[520];              /* optional: path of the ROM, otherwise the first .nds in ../rom */
 } Settings;
 extern Settings g_set;

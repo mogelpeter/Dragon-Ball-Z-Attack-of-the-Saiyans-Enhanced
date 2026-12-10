@@ -8,7 +8,7 @@
 ![In progress](https://img.shields.io/badge/in%20progress-1-b7791f?style=flat-square)
 ![Planned](https://img.shields.io/badge/planned-0-4a5568?style=flat-square)
 
-*Last updated: 2026-12-09*
+*Last updated: 2026-12-10*
 
 </div>
 
@@ -40,7 +40,8 @@
 - **Installer.** `Install.bat` opens a dark wizard (ROM, folder, shortcuts), installs the build tools if missing, builds the game from your ROM, makes shortcuts and an uninstaller. Verified with the mouse-free wizard test: a full install runs through all pages and no console window shows up at any time (`installer/launch-hidden.vbs`); `dbz.exe` is a GUI program (it used to open a console).
 - **Save file.** The game's 64 KiB EEPROM is saved every 2 seconds and on exit. *Game > Export save file...* / *Import save file...* (accepts `.sav` and DeSmuME `.dsv`; the old save is kept as `.bak`). Verified: a save point writes the EEPROM, and an imported save makes *Continue* available on the title screen.
 - **Icon.** The game's own DS title icon (read from the ROM banner by ndsx) is embedded in `dbz.exe` and used for the window and the shortcuts.
-- **Audio.** Music and sound effects play in the window; confirmed by ear (the volume menu, mute and fast forward drop / scale it).
+- **Audio.** Music and sound effects play in the window; confirmed by ear (the volume menu, mute and fast forward drop / scale it). Fixed 2026-12-10 (contributed by davidovariel6): the console's stepped volume table (quiet notes were 2 to 16 times too quiet), notes restarted in the same instant were lost, DS-exact ADPCM step; the window keeps a cushion of audio queued (`audio_latency_ms`, 0 = automatic) so it no longer breaks up.
+- **3D picture timing** (contributed by davidovariel6). The polygon list is latched at VBlank and drawn at line 215 like the hardware; battle sprites no longer show a garbled frame at animation steps. Verified: same battle frame headless, garbled before, clean after.
 - **2D effects.** Master brightness (fades) and alpha / brighten / darken blending.
 
 - **Gamepad and controls editor.** Any SDL3 gamepad works (hot-plug), the left stick acts as the D-pad, defaults follow the DS layout (east = A, south = B). *Game > Controls...* (F1) opens an in-window editor: pick a button, press a key or gamepad button; saved to `controls.ini` (`pad_<button>` lines, older files are upgraded).
@@ -73,6 +74,7 @@ Battle messages (4 bit textures in the 3D layer, tags on texels) and labels that
 
 ## Not verified yet
 - HD text in battles: the message bar ("Attaque de Roi brigand améliorée.") is redrawn at HD and checked by image over 70 frames with the window's per-frame bookkeeping (`DBZ_RENDERFROM`); the stray DS pixels next to the blue name are fixed (2026-12-09). Battle texts in the 3D layer (damage numbers, "TOTAL") and the 'missed' tag are still pictures. Also not verified: on Linux (font search paths), and its look compared with a reference (font size / baseline are tuned by eye); the Windows font files are not shipped.
+- The 2026-12-10 sound fixes by ear in the window (the build starts and runs with a dummy audio device; the headless audio dump is louder and does not clip).
 - `Update.bat`, the SHA-1 check output in the wizard, Linux with a real display and on a Steam Deck.
 - USA: playing on to the save point and a USA save (the scripted route is timed for the EU text), the full installer run with a USA ROM, USA cheat codes in the game.
 - Export / Import save dialogs (the code behind them is tested; the native dialogs were not opened).

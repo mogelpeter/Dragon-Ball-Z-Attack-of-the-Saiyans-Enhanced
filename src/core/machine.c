@@ -161,6 +161,7 @@ void machine_tick(void) {
     audio_tick();
     uint32_t line = rt_line();
     if (line == 192) { gx_vblank(); if (gx_irq_mode()) irq_raise(0, 1u << 21); }
+    if (line == 215) gx_render_line();                           /* the 3D picture is drawn 48 lines ahead of the display (gx.c) */
     for (int cpu = 0; cpu < 2; cpu++) {
         uint8_t *io = io_of(cpu);
         uint8_t ds = io[4];
