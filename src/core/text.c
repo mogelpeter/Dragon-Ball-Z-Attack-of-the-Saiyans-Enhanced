@@ -125,13 +125,7 @@ void rt_blit_hook(Cpu *c) {
     for (lab = 0; lab < NLABELS && !(labels[lab].hash == hsh && labels[lab].w == w && labels[lab].h == h); lab++) {}
     if (lab < NLABELS) { if (w > PEND_W || h > 32) return; ch = LABEL_CH + lab; mono = 1; }
     else if (w > 16 || h > 16) return;
-    else if (k == natlas) {                                   /* the battle panel's digits: 8 x 8 cells of a picture (0-9 and '/'), known by their pixels */
-        static const uint32_t dig[11] = { 0x8462CA68, 0x14E11B3C, 0xB269B945, 0x57F69B63, 0xDD2017C3, 0x99C43E8E, 0xF156613E, 0x682511F7, 0x333DE0C3, 0xB8913F53, 0xA24B6383 };
-        if (w != 8 || h != 8) return;
-        int i; for (i = 0; i < 11 && dig[i] != hsh; i++) {}
-        if (i == 11) return;
-        ch = i < 10 ? '0' + i : '/'; mono = 1;
-    }
+    else if (k == natlas) return;                             /* the picture digits (HP / KI / LV numbers, result screen) stay as the game draws them (owner decision) */
     if (!((ch >= 33 && ch <= 126) || (ch >= 0xA1 && ch <= 0xFF) || ch >= LABEL_CH)) return;
     int ci = canvas_index(base); if (ci < 0) return;
     pend.active = 1; pend.canvas = ci; pend.x0 = x; pend.y0 = y; pend.w = w; pend.h = h;

@@ -29,7 +29,7 @@ The message bar at the bottom of the top screen in a fight is ordinary BG1 text,
 
 The game outlines text by drawing a letter several times 1 px apart (glyph log of the battle panel: "G" at (89,8), (88,9), (90,9), (89,10), then the fill at (89,9)). `rt_text_draw` treats an instance as a pass when the same letter is drawn again at most 1 px away within the next 48 glyphs; the last instance is the letter. Its earlier passes give the outline colour (the most frequent colour of pixels they still own) and their directions: 3 or more directions = an outline ring of (S+1)/2 hi-res pixels, 1 or 2 = a shadow in those directions. The letter colour is the most frequent colour of the pixels the letter itself still owns. The cover area of a live letter is one pixel larger than its cell, so the pass pixels outside the cell are left out of the hi-res picture.
 
-## Battle panel: the blit and picture digits (2026-12-11)
+## Battle panel: the blit and picture digits (2026-12-11; the digits were taken out again the same day, see below)
 
 The panel on the bottom screen in a fight (name, LV, HP, KI) is in the same BG canvas, but only the name goes through the glyph routine. The numbers are
 **copied by a canvas blit** (`0x02008880` in the EU build, found by its first eight instruction words in both builds): `r0` canvas, `r1` x, `r2` y, `r3` width,
@@ -60,7 +60,8 @@ to a known word (`tex_words[]` in `gx.c`; `DBZ_TEXHASH=1` lists the hashes of th
 scale (`rt_text_label_texture`): the word in the bold font, leaned (italic), each row in the colour of the game's fill row (its gradient), with an outline
 ring in the colour of the shape's edge. Only with Enhanced mode (the 3D layer is not redrawn at hi-res without it).
 
-**Kept original on purpose (owner decision):** the damage numbers and the "TOTAL" count (objects: 8 x 8 / 16 x 16 digit cells) and the word "TOTAL"
-(3D texture). Debug: `DBZ_OAMLOG=1` lists the objects shown with the hash and the pixels of each; `DBZ_POLYDUMP=<frame>` counts the harness frame;
+**Kept original on purpose (owner decision):** every number that is a picture: the damage numbers and the "TOTAL" count (objects: 8 x 8 / 16 x 16
+digit cells), the HP / KI / LV numbers of the battle panel and the numbers of the result screen (blitted digit cells: the blit hook no longer turns
+them into letters; `draw_mono` is used by the labels only), and the word "TOTAL" (3D texture). Debug: `DBZ_OAMLOG=1` lists the objects shown with the hash and the pixels of each; `DBZ_POLYDUMP=<frame>` counts the harness frame;
 `DBZ_INSTLOG=1` lists the letter instances drawn each frame. Note: a counter that rolls every frame (the result screen) can show a DS pixel for one frame,
 because the picture comes from VRAM, one frame behind the canvas in RAM.
