@@ -12,6 +12,8 @@
 
 </div>
 
+> **Order:** the open steps (6, 10b, 15) come first; the snapshot system is the last step.
+
 > **Rule:** this file is updated in the same commit as the work it describes. An item moves to **Done** only when it is finished *and* verified (built, run, and tested as far as it can be without a person watching). What was not verified is listed under *Not verified yet*.
 
 ## At a glance
@@ -34,8 +36,8 @@
 | 13 | Installer polish, Linux / Steam Deck | ✅ Done |
 | 13b | Save protection for cheats, in-window panels (cheats, controls, save backups) | ✅ Done |
 | 14 | Testbench: a private test bench for the game (learned from the DQIX one) | ✅ Done |
-| 15 | Snapshot system (save / load the whole game at any moment) | ⬜ Planned (next) |
-| 16 | Mods: add new content to the game (extend it, new characters, ...) | ⬜ Planned |
+| 15 | Mods: add new content to the game (extend it, new characters, ...) | ⬜ Planned |
+| 16 | Snapshot system (save / load the whole game at any moment) | ⬜ Planned (last) |
 
 ## Done
 
@@ -78,14 +80,14 @@
 
 ## Planned
 
-### 15. Snapshot system (next)
-Save and load the complete state of the game at any moment, not only at the game's own save points (like an emulator's save states): both CPUs, main RAM, VRAM, the 2D / 3D engine and sound registers, timers, DMA, IPC and the card / EEPROM state, written to a versioned snapshot file with a small preview picture. Planned: a few snapshot slots per save slot, quick save / quick load keys, an in-window list with the previews, an automatic snapshot every few minutes. A snapshot never touches the game's own save file (`dbz.sav`), and one made by another version is refused instead of being loaded wrong.
-
-### 16. Mods: new content for the game
-A mods folder whose contents are loaded on top of the game's files at start, so the game can be extended without touching the ROM: changed or new texts, pictures, models, maps and battles, and later whole new characters (playable or enemies, with their stats, skills and sprites). Planned: a documented mod format (a folder per mod with a small description file), an in-window mod list to turn mods on and off, load-order rules, and a check that a mod fits the release (EU / USA) and the game version. Mods never write into the save file directly; content a mod adds must leave a save loadable without the mod.
-
 ### 10b. HD text, the rest
 Battle messages (4 bit textures in the 3D layer, tags on texels) and labels that are pictures (a small hash table of label pictures, like `labels.bin` in DQIX): see [HD-TEXT.md](HD-TEXT.md). **Blocked on a way to get into a fight:** the scripted route stops at the save confirmation ("Overwrite this file?") and never reaches a battle, and battle text cannot be tuned or checked without seeing it, so nothing speculative was added. Checked 2026-12-09 with the save screen at 4x: all letters (title, "Kame House", the question, Yes / No) are redrawn; what stays pixel art are the "FILE" and "Lv" logos and the clock digits (pictures, not letters).
+
+### 15. Mods: new content for the game
+A mods folder whose contents are loaded on top of the game's files at start, so the game can be extended without touching the ROM: changed or new texts, pictures, models, maps and battles, and later whole new characters (playable or enemies, with their stats, skills and sprites). Planned: a documented mod format (a folder per mod with a small description file), an in-window mod list to turn mods on and off, load-order rules, and a check that a mod fits the release (EU / USA) and the game version. Mods never write into the save file directly; content a mod adds must leave a save loadable without the mod.
+
+### 16. Snapshot system (last)
+Save and load the complete state of the game at any moment, not only at the game's own save points (like an emulator's save states): both CPUs, main RAM, VRAM, the 2D / 3D engine and sound registers, timers, DMA, IPC and the card / EEPROM state, written to a versioned snapshot file with a small preview picture. Planned: a few snapshot slots per save slot, quick save / quick load keys, an in-window list with the previews, an automatic snapshot every few minutes. A snapshot never touches the game's own save file (`dbz.sav`), and one made by another version is refused instead of being loaded wrong.
 
 ## Not verified yet
 - Panels: gamepad and mouse by hand; restoring a backup from the list (the import behind it is tested, the restart was not clicked); the refused-save message in the window (the refusal itself is tested headless); `ui.c` on Linux.
