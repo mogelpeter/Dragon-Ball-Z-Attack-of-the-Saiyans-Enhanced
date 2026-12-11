@@ -2,6 +2,7 @@
    The game has one routine that plots a letter into a 4 bit canvas in RAM (hooked at its entry by armlift: rt_glyph_hook); every pixel that routine changes is tagged with the
    glyph instance; the 2D renderer leaves tagged pixels out of the hi-res picture and rt_text_draw puts the letters back at S times the size. GPL-3.0-or-later. */
 #include "machine.h"
+#include "snapshot.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -165,6 +166,12 @@ void rt_text_begin_frame(void) {
     for (int i = 0; i < NINST; i++) live[i] = inst[i].npix && valid[i] * 10 >= inst[i].npix * 7;
     memset(cover, 0, sizeof cover);
     for (int i = 0; i < NINST; i++) if (live[i]) { const Inst *q = &inst[i]; for (int yy = -1; yy <= q->h; yy++) for (int xx = -1; xx <= q->w; xx++) { int x = q->x + xx, y = q->y + yy;   /* 1 px around: the outline passes of the letter */ if (x >= 0 && y >= 0 && x < 256 && y < 192) cover[q->canvas][nib_index(x, y)] = 1; } }
+}
+
+/* snapshots: which letters the game drew where (so HD text is right in the first frame after a load) */
+void text_snap(Snap *s) {
+    SNAP(s, cbase); SNAP(s, ncanvas); SNAP(s, tag); SNAP(s, bef); SNAP(s, inst); SNAP(s, next_id); SNAP(s, pend); SNAP(s, dma); SNAP(s, ndma);
+    SNAP(s, atlas); SNAP(s, natlas); SNAP(s, atlas_rr);
 }
 
 /* ---- fonts ---- */

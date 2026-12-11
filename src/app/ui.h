@@ -18,6 +18,8 @@ typedef struct {
 void ui_init(SDL_Renderer *ren, SDL_Window *win);
 /* One panel per frame, then ui_present(). top: the first row shown (kept so the chosen row is visible). note: text under the rows (word-wrapped). */
 void ui_list(const char *title, const char *info, const UiRow *rows, int n, int sel, int *top, const char *note, const char *foot);
+/* After ui_list, in the same frame: a picture at the right of the rows (0xAARRGGBB, up to 256 x 384; the snapshots' previews). */
+void ui_list_image(const uint32_t *argb, int w, int h);
 /* A question: buttons in a row, sel = the chosen one. Over a list or alone. */
 void ui_dialog(const char *title, const char *text, const char *const *buttons, int n, int sel);
 /* A table with two value columns (the controls: DS button | keyboard | gamepad). cells: n rows x 2 texts. sel_col: the chosen cell's column;

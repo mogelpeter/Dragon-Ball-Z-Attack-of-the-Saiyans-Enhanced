@@ -6,6 +6,7 @@
 #include <time.h>
 #include <math.h>
 #include "thumb.h"
+#include "snapshot.h"
 
 CpuCtx arm7_ctx;
 uint8_t *rt_io7(void);
@@ -133,8 +134,9 @@ static void rtc_load(int reg) {
     else if (reg == 6) { rtc_tx[0] = bcd(tm->tm_hour); rtc_tx[1] = bcd(tm->tm_min); rtc_tx[2] = bcd(tm->tm_sec); rtc_tx_len = 3; }
     else if (reg == 0) { rtc_tx[0] = 0x40; }                    /* status1: 24 hour mode */
 }
+static uint8_t rtc_last;                                         /* the last value written to the RTC register */
 static uint32_t rtc_io(uint32_t v, int write) {
-    static uint8_t last;
+#define last rtc_last
     if (!write) { uint8_t r = last & ~1; if (!(last & 0x10) && rtc_read && rtc_cmd_done) r |= (uint8_t)rtc_out_bit; return r; }
     uint8_t prev = last; last = (uint8_t)v;
     int cs = (v >> 2) & 1, pcs = (prev >> 2) & 1, sck = (v >> 1) & 1, psck = (prev >> 1) & 1;
@@ -149,6 +151,7 @@ static uint32_t rtc_io(uint32_t v, int write) {
         }
     }
     return 0;
+#undef last
 }
 
 /* ---- IO ---- */
@@ -287,6 +290,15 @@ void a7_swi(Cpu *c, uint32_t num) {
     case 0x1C: R[0] = bios7[BIOS_VOLUME + (R[0] > 723 ? 723 : R[0])]; break;      /* GetVolumeTable(index) -> value */
     default: fprintf(stderr, "[swi] unimplemented ARM7 BIOS call %#x at lr=%08X\n", num >> 16, R[14]); exit(4);
     }
+}
+
+/* snapshots (the BIOS tables are made the same at every start; the firmware is kept: it holds the language) */
+void arm7_snap(Snap *s) {
+    cpu_snap(s, &arm7_ctx);
+    SNAP(s, io7); SNAP(s, wifi_ram); SNAP(s, wifi_io); SNAP(s, fw);
+    SNAP(s, spi_out); SNAP(s, spi_step); SNAP(s, spi_addr); SNAP(s, pm_regs); SNAP(s, pm_read); SNAP(s, pm_idx); SNAP(s, tp_resp); SNAP(s, tp_n); SNAP(s, fw_cmd);
+    SNAP(s, rtc_regs_wr); SNAP(s, rtc_bits); SNAP(s, rtc_cmd_done); SNAP(s, rtc_byte_i); SNAP(s, rtc_reg); SNAP(s, rtc_read); SNAP(s, rtc_cmd); SNAP(s, rtc_shift);
+    SNAP(s, rtc_tx); SNAP(s, rtc_tx_len); SNAP(s, rtc_out_bit); SNAP(s, rtc_last);
 }
 
 void arm7_init(void) {

@@ -52,7 +52,7 @@ If Windows says **"Windows protected your PC"** when you start `Install.bat`: cl
 1. Download `release-<version>.zip` from the **[latest release](https://github.com/mogelpeter/Dragon-Ball-Z-Attack-of-the-Saiyans-Enhanced/releases/latest)** the same way and extract it.
 2. Install Rust ([rustup.rs](https://rustup.rs)), a C compiler (`clang` or `gcc`) and the SDL3 development files (or set `SDL3_DIR`).
 3. In a terminal in the extracted folder: `./Install.sh "/path/to/your game.nds"`. The game ends up in `game/` (run `game/dbz`; on a Steam Deck add it as a non-Steam game).
-4. On Linux the window has no menu bar; everything is on keys (F1 controls, F2 layout, F4 cheats, Shift+F4 mods, F10 bug report, F5 next language, F6 check for updates, F7 Discord). The update window appears at start as on Windows. Needs `curl` and `unzip` for the update check and the updater.
+4. On Linux the window has no menu bar; everything is on keys (F1 controls, F2 layout, F4 cheats, Shift+F4 mods, F5 / F7 take / load a snapshot, Shift+F5 all snapshots, F10 bug report, Ctrl+F5 next language, F6 check for updates, Ctrl+F7 Discord). The update window appears at start as on Windows. Needs `curl` and `unzip` for the update check and the updater.
 
 ### Update and uninstall
 
@@ -77,9 +77,13 @@ If Windows says **"Windows protected your PC"** when you start `Install.bat`: cl
 | F12 | Screenshot |
 | F4 | Cheats window |
 | Shift+F4 | Mods list ([how to make a mod](docs/MODS.md)) |
-| F5 / F6 / F7 | Next language (EU) / check for updates / join the Discord (also in the Game and Help menus) |
+| F5 / F7 | Take a snapshot / load it again (save states, see below) |
+| Shift+F5 | All snapshots, with a picture of each |
+| Ctrl+F5 / F6 / Ctrl+F7 | Next language (EU) / check for updates / join the Discord (also in the Game and Help menus) |
 | F10 | Report a bug (collects screenshot, settings and a save copy and opens a filled-in GitHub issue) |
 | F1 | Controls editor (keyboard and gamepad) |
+
+**Snapshots** (save states, as in melonDS or DeSmuME): F5 puts the game as it is right now, at any moment, into a snapshot, F7 brings it back exactly as it was. *Game > Snapshots > All snapshots...* (Shift+F5) has 8 slots with a picture of each, 3 automatic ones (one every 5 minutes of play, *Automatic snapshot every 5 minutes* turns it off) and *Undo load* (the game as it was before the last load). A snapshot never changes your save file: after loading one you can save at a save point as usual and the save is written over the one you have now, valid. Snapshots belong to the save slot and to the version that made them (after an update the old ones are refused, not loaded wrong); they are in `snapshots/` in the game folder.
 
 Everything else is in the menu bar. *Game > Language* switches the European release between English, French, German, Italian and Spanish at once (the USA release is English only). *Help > Join the Discord* opens the invite to message the author. Saves, settings and screenshots are in the game folder (*Game > Open the game folder*). *Game > Export save file...* and *Import save file...* move your progress between PCs or from an emulator.
 

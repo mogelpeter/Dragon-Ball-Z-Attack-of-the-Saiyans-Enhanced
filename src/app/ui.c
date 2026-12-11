@@ -30,7 +30,8 @@ static uint64_t g_hash, g_drawn_hash = 1;
 /* what the frame shows: copied at the call, drawn in ui_present */
 typedef struct { float px; int pw, ph, x0, y0, pad, row_h, head, foot, note_h, line, shown; } Geo;
 #define MAXROWS 64
-static struct { int on; char title[160], info[160], note[1200], foot[200]; UiRow rows[MAXROWS]; char lab[MAXROWS][200], rt[MAXROWS][64]; int n, sel_vis, scroll_up, scroll_dn; Geo geo; } L;
+static struct { int on; char title[160], info[160], note[1200], foot[200]; UiRow rows[MAXROWS]; char lab[MAXROWS][200], rt[MAXROWS][64]; int n, sel_vis, scroll_up, scroll_dn; Geo geo;
+                int img_on, img_w, img_h, img_box; uint32_t img[256 * 384]; } L;     /* img_box: width of the picture's column (output pixels) */
 static struct { int on; char title[160], text[1600], btn[4][48]; int n, sel; } D;
 #define TROWS 24
 static struct { int on; char title[160], head[3][48], lab[TROWS][48], sub[TROWS][64], cell[TROWS][2][64], note[400], foot[200]; int n, first, sel_row, sel_col, wait, flash; Geo geo; } T;
@@ -83,7 +84,7 @@ void ui_list(const char *title, const char *info, const UiRow *rows, int n, int 
     if (sel < t) t = sel; if (sel >= t + g.shown) t = sel - g.shown + 1;
     if (t > n - g.shown) t = n - g.shown; if (t < 0) t = 0;
     if (top) *top = t;
-    L.on = 1; cpy(L.title, sizeof L.title, title); cpy(L.info, sizeof L.info, info); cpy(L.note, sizeof L.note, note); cpy(L.foot, sizeof L.foot, foot);
+    L.on = 1; L.img_on = 0; L.img_box = 0; cpy(L.title, sizeof L.title, title); cpy(L.info, sizeof L.info, info); cpy(L.note, sizeof L.note, note); cpy(L.foot, sizeof L.foot, foot);
     L.n = 0; L.sel_vis = -1; g_row_first = t;
     for (int i = t; i < n && L.n < g.shown; i++, L.n++) {
         L.rows[L.n] = rows[i]; cpy(L.lab[L.n], sizeof L.lab[0], rows[i].label); cpy(L.rt[L.n], sizeof L.rt[0], rows[i].right);
@@ -94,6 +95,18 @@ void ui_list(const char *title, const char *info, const UiRow *rows, int n, int 
     h = mixs(h, L.title); h = mixs(h, L.info); h = mixs(h, L.note); h = mixs(h, L.foot);
     for (int i = 0; i < L.n; i++) { UiRow r = L.rows[i]; r.label = r.right = NULL; h = mix(h, &r, sizeof r); h = mixs(h, L.lab[i]); h = mixs(h, L.rt[i]); }
     int extra[4] = { L.n, L.sel_vis, L.scroll_up, L.scroll_dn }; g_hash = mix(h, extra, sizeof extra);
+}
+void ui_list_image(const uint32_t *argb, int w, int h) {
+    if (!L.on || !argb || w <= 0 || h <= 0 || w > 256 || h > 384) return;
+    L.img_on = 1; L.img_w = w; L.img_h = h; memcpy(L.img, argb, (size_t)w * h * 4);
+    Geo *g = &L.geo; int rows_h = g->shown * g->row_h; if (rows_h < (int)(g->px * 6)) rows_h = (int)(g->px * 6);
+    int box = rows_h * w / h; if (box > (int)(g->px * 12)) box = (int)(g->px * 12);
+    int maxw = g_w - (int)g->px; if (maxw < g->pw) maxw = g->pw;             /* wider where the window has room, else the rows give up some of theirs */
+    int npw = g->pw + box + g->pad; if (npw > maxw) npw = maxw;
+    L.img_box = box + g->pad; if (L.img_box > npw * 2 / 5) L.img_box = npw * 2 / 5;
+    g->pw = npw;
+    g->x0 = (g_w - g->pw) / 2; if (g->x0 < 0) g->x0 = 0;
+    g_hash = mix(g_hash, "I", 1); g_hash = mix(g_hash, &L.img_box, sizeof L.img_box); g_hash = mix(g_hash, argb, (size_t)w * h * 4);
 }
 void ui_dialog(const char *title, const char *text, const char *const *buttons, int n, int sel) {
     if (!g_ren) return;
@@ -200,7 +213,7 @@ static void draw_list(void) {
     for (int i = 0; i < L.n; i++, ry += g.row_h) {
         const UiRow *r = &L.rows[i]; int sel = i == L.sel_vis;
         g_row_y[i][0] = ry; g_row_y[i][1] = ry + g.row_h;
-        if (sel) fill(x0 + line * 3, ry, pw - line * 6, g.row_h, C_SEL, 255);
+        if (sel) fill(x0 + line * 3, ry, pw - line * 6 - L.img_box, g.row_h, C_SEL, 255);
         int ty = ry + (g.row_h - (int)px) / 2, cx = x0 + pad + r->indent * (int)(px * 1.2f);
         if (sel) tri_right(cx - (int)(px * 0.75f), ty + (int)(px * 0.22f), (int)(px * 0.6f), C_WHITE);
         if (r->folder) { int s = (int)(px * 0.55f); if (r->folder == 2) tri_down(cx + (int)(px * 0.1f), ty + (int)(px * 0.35f), s, C_GOLD); else tri_right(cx + (int)(px * 0.2f), ty + (int)(px * 0.2f), s, C_GOLD); }
@@ -209,10 +222,18 @@ static void draw_list(void) {
             frame(bx, by, s, s, px > 22 ? 2 : 1, sel ? C_WHITE : r->disabled ? C_GREY : C_DIM);
             if (r->check) tick(bx + s / 8, by - s / 8, s, sel ? C_WHITE : C_ON);
         }
-        int lx = cx + (int)(px * 1.3f), right = x0 + pw - pad;
+        int lx = cx + (int)(px * 1.3f), right = x0 + pw - pad - L.img_box;
         if (L.rt[i][0]) { float rp = px * 0.8f; int rw = rt_ui_text_width(rp, L.rt[i]); text(right - rw, ty + (int)(px * 0.12f), rp, sel ? C_WHITE : r->warn ? C_WARN : C_GREY, L.rt[i]); right -= rw + (int)(px * 0.8f); }
         uint32_t c = sel && !r->disabled ? C_WHITE : r->disabled ? C_GREY : r->gold ? C_GOLD : r->warn ? C_WARN : r->check == 1 ? C_ON : r->folder ? C_DIM : C_TEXT;
         text_fit(lx, ty, right - lx, px, c, L.lab[i]);
+    }
+    if (L.img_on && L.img_box > g.pad) {                                       /* the picture, scaled to its column (nearest) */
+        int bw = L.img_box - g.pad, bh = g.shown * g.row_h; if (bh < (int)(px * 6)) bh = (int)(px * 6);
+        int dw = bw, dh = dw * L.img_h / L.img_w; if (dh > bh) { dh = bh; dw = dh * L.img_w / L.img_h; }
+        int ix = x0 + pw - pad - dw, iy = y0 + g.head + pad / 2;
+        frame(ix - line, iy - line, dw + 2 * line, dh + 2 * line, line, C_LINE);
+        for (int y = 0; y < dh; y++) { if (iy + y < 0 || iy + y >= g_h) continue; const uint32_t *src = L.img + (size_t)(y * L.img_h / dh) * L.img_w;
+            for (int x = 0; x < dw; x++) if (ix + x >= 0 && ix + x < g_w) g_px[(size_t)(iy + y) * g_w + ix + x] = 0xFF000000u | src[x * L.img_w / dw]; }
     }
     if (L.scroll_up) fill(x0 + pw / 2 - (int)px, y0 + g.head + 1, 2 * (int)px, line, C_GOLD, 255);
     if (L.scroll_dn) fill(x0 + pw / 2 - (int)px, ry + pad / 2 - line, 2 * (int)px, line, C_GOLD, 255);

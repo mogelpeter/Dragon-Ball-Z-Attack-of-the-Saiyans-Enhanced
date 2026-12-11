@@ -1,5 +1,6 @@
 /* Generic ARM CPU support shared by ARM9 and ARM7: CPSR/banking, IRQ entry/return, BIOS-style halt, block dispatcher. */
 #include "machine.h"
+#include "snapshot.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -150,3 +151,12 @@ void cpu_run_slice(CpuCtx *x, unsigned nblocks) {
     }
 }
 unsigned long long key_reads7, key_reads9;     /* debug: how often each CPU polled KEYINPUT */
+
+/* snapshots: the registers and the dispatcher's state (not the code tables, name or debug trace) */
+void cpu_snap(Snap *s, CpuCtx *x) {
+    Cpu *c = &x->cpu;
+    SNAP(s, c->r); SNAP(s, c->n); SNAP(s, c->z); SNAP(s, c->cf); SNAP(s, c->vf); SNAP(s, c->q); SNAP(s, c->cpsr_ctl); SNAP(s, c->spsr);
+    SNAP(s, c->bank_sp); SNAP(s, c->bank_lr); SNAP(s, c->bank_spsr); SNAP(s, c->fiq_r8_12); SNAP(s, c->usr_r8_12); SNAP(s, c->pc_in);
+    SNAP(s, x->pc); SNAP(s, x->halted); SNAP(s, x->wait_mask); SNAP(s, x->irq_vec_addr); SNAP(s, x->bios_flag_addr); SNAP(s, x->stall);
+    SNAP(s, x->blocks); SNAP(s, x->irq_count);
+}

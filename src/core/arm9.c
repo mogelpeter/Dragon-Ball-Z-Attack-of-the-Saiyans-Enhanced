@@ -1,6 +1,7 @@
 /* ARM9 side of the machine: memory map, IO registers, CP15, BIOS SWIs, game card, Thumb stub. GPL-3.0-or-later. */
 #include "machine.h"
 #include "blocks.h"
+#include "snapshot.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
@@ -256,6 +257,13 @@ void rt_find_video(const char *hex) {
     uint8_t pat[32]; int n = 0; for (const char *c = hex; c[0] && c[1] && n < 32; c += 2) { unsigned v; sscanf(c, "%2x", &v); pat[n++] = (uint8_t)v; }
     for (unsigned i = 0; i + n <= sizeof vram; i++) if (!memcmp(vram + i, pat, n)) fprintf(stderr, "VRAM hit at LCDC offset %06X (addr %08X)\n", i, 0x6800000 + i);
     for (unsigned i = 0; i + n <= sizeof pal; i++) if (!memcmp(pal + i, pat, n)) fprintf(stderr, "PAL hit at %03X\n", i);
+}
+
+/* snapshots (vview is only a cache, built again from the banks on every use) */
+void arm9_snap(Snap *s) {
+    cpu_snap(s, &arm9_ctx);
+    SNAP(s, itcm); SNAP(s, dtcm); SNAP(s, pal); SNAP(s, vram); SNAP(s, oam); SNAP(s, io9);
+    SNAP(s, dtcm_base); SNAP(s, dtcm_size); SNAP(s, cp15_ctrl); SNAP(s, cp15_dtcm_reg); SNAP(s, cp15_itcm_reg);
 }
 
 void arm9_init(void) {

@@ -1,6 +1,7 @@
 /* Shared machine state: RAM, IPC sync/FIFO between the CPUs, interrupts, timers, DMA, scanline clock. */
 #include "machine.h"
 #include "mods.h"
+#include "snapshot.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -362,6 +363,15 @@ void auxspi_write(int cpu, uint32_t off, uint32_t v, int size) {
         aux_out = ee_byte((uint8_t)v, !(aux_cnt & 0x40));
         if (aux_cnt & 0x4000) irq_raise(card_busy ? card_cpu : card_owner(), 1u << 20);
     }
+}
+
+/* snapshots: everything of the machine except the save chip's contents (a snapshot never changes the game's save; see snapshot.h) */
+void machine_snap(Snap *s) {
+    SNAP(s, ram); SNAP(s, swram); SNAP(s, wram7); SNAP(s, wramcnt); SNAP(s, machine_clock); SNAP(s, exmemcnt);
+    SNAP(s, sync_out); SNAP(s, sync_irq_en); SNAP(s, q); SNAP(s, qn); SNAP(s, last_read); SNAP(s, cnt_send_irq); SNAP(s, cnt_recv_irq); SNAP(s, cnt_enable); SNAP(s, cnt_err);
+    SNAP(s, t_reload); SNAP(s, t_cnt); SNAP(s, t_ctrl); SNAP(s, t_acc);
+    SNAP(s, card_buf); SNAP(s, card_len); SNAP(s, card_pos); SNAP(s, card_ctl_shadow); SNAP(s, card_busy); SNAP(s, card_cpu);
+    SNAP(s, aux_cnt); SNAP(s, aux_out); SNAP(s, ee_step); SNAP(s, ee_cmd); SNAP(s, ee_wel); SNAP(s, ee_addr);
 }
 
 int rt_language = 1;

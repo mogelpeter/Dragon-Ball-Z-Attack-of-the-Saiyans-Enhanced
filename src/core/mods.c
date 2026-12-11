@@ -210,6 +210,16 @@ int rt_mods_apply(FILE *rom) {
     return nrepl;
 }
 int rt_mods_active(void) { return active; }
+uint32_t rt_mods_fingerprint(void) {             /* FNV-1a of the patched file table and every replaced file's bytes (worked out once) */
+    static int done; static uint32_t h;
+    if (done) return h;
+    done = 1; if (!nrepl) return h = 0;
+    h = 2166136261u;
+    for (uint32_t i = 0; i < fat_size; i++) h = (h ^ fat[i]) * 16777619u;
+    for (int i = 0; i < nrepl; i++) for (uint32_t k = 0; k < repl[i].size; k++) h = (h ^ repl[i].data[k]) * 16777619u;
+    if (!h) h = 1;
+    return h;
+}
 
 void rt_mods_overlay(uint32_t addr, uint8_t *buf, uint32_t len) {
     if (!nrepl) return;

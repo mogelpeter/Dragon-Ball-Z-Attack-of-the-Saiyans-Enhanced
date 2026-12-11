@@ -7,6 +7,7 @@
 #include "menu.h"
 #include "settings.h"
 #include "ui.h"
+#include "snapshot.h"
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,7 +33,7 @@ static int ed_open, ed_row, ed_col, ed_wait, ed_top, ed_all, ed_flash = -1; stat
 static int md_open, md_sel, md_top, md_changed; static char md_dir[700];           /* Mods list; md_changed: a mod was turned on / off (needs a restart) */
 static int bk_open, bk_sel, bk_top, bk_n, bk_valid[40]; static char bk_name[40][260];   /* Save backups list */
 /* a question inside the window (no pop-up): kind says what the answer does, arg which item */
-enum { DL_NONE, DL_RISKY, DL_RESTORE, DL_REFUSED, DL_INFO, DL_MODS };
+enum { DL_NONE, DL_RISKY, DL_RESTORE, DL_REFUSED, DL_INFO, DL_MODS, DL_SNAPMODS, DL_SNAPSAVE, DL_SNAPDEL };
 static int dl_kind, dl_sel, dl_arg, dl_n; static char dl_title[120], dl_text[1400]; static const char *dl_btn[3];
 static const int sizes[6] = { 1, 2, 3, 4, 6, 8 };
 
@@ -91,7 +92,7 @@ static void sync_menu(void) {
     for (int i = 0; i < 6; i++) menu_check(MI_SIZE1 + i, g_set.window_scale == sizes[i]);
     for (int i = 0; i < 5; i++) menu_check(MI_SLOT1 + i, g_set.save_slot == i + 1);
     for (int i = 0; i < 5; i++) { menu_check(MI_LANG1 + i, g_set.language == i + 1); menu_enable(MI_LANG1 + i, is_eu()); }
-    menu_check(MI_UPD_AUTO, g_set.update_check);
+    menu_check(MI_UPD_AUTO, g_set.update_check); menu_check(MI_SNAP_AUTO, g_set.snap_auto > 0);
     menu_check(MI_FPS, g_set.show_fps); menu_check(MI_PAUSE_BG, g_set.pause_unfocused);
 }
 
@@ -337,10 +338,14 @@ static void dl_open(int kind, int arg, const char *title, const char *text, cons
     snprintf(dl_title, sizeof dl_title, "%s", title); snprintf(dl_text, sizeof dl_text, "%s", text);
 }
 static void ch_set(int i);
+static void sn_take(int e, int quiet); static void sn_load(int e, int force); static void sn_delete(int e);
 static void dl_answer(int b) {                                           /* b = button, -1 = cancelled */
     int kind = dl_kind; dl_kind = DL_NONE;
     if (kind == DL_RISKY && b == 0) ch_set(dl_arg);
     else if (kind == DL_MODS && b == 0) { rt_eeprom_flush_now(); settings_save(); menu_relaunch(); running = 0; }
+    else if (kind == DL_SNAPMODS && b == 0) sn_load(dl_arg, 1);
+    else if (kind == DL_SNAPSAVE && b == 0) sn_take(dl_arg, 0);
+    else if (kind == DL_SNAPDEL && b == 0) sn_delete(dl_arg);
     else if (kind == DL_REFUSED && b == 0) { for (int i = 0; i < g_ncheats; i++) g_cheats[i].on = 0; cheats_save(); }
     else if (kind == DL_RESTORE && b == 0) {
         char dir[700], p[1000]; bk_dir(dir, sizeof dir); snprintf(p, sizeof p, "%s/%s", dir, bk_name[dl_arg]);
@@ -478,6 +483,122 @@ static void md_draw(void) {
     if (m->nnew) n += snprintf(note + n, sizeof note - n, "  %d of its files are not files of the game and are left out.", m->nnew);
     ui_list("Mods", info, rows, g_nmods, md_sel, &md_top, note, "Enter / A: on / off    O: open the mods folder    Esc / B: close");
 }
+/* ---- Snapshots (save states, snapshot.h): <game>/snapshots/<save name>/slot1..8, auto1..3 and undo .dbzs. Taken and loaded between two frames,
+   never while the game is writing its save (they wait for it). A snapshot never changes the save file; the game saves into it as it is now. ---- */
+#define SN_SLOTS 8
+#define SN_AUTO 3
+#define SN_UNDO (SN_SLOTS + SN_AUTO)            /* "before the last load" */
+#define SN_N (SN_UNDO + 1)
+static int sn_open, sn_sel, sn_top, sn_have[SN_N], sn_pending = -1, sn_pending_load = -1, sn_pending_quiet; static SnapInfo sn_info[SN_N];
+static unsigned sn_auto_frames;
+static char toast_title[120], toast_body[600]; static Uint64 toast_until;
+static void toast(const char *t, const char *b) { snprintf(toast_title, sizeof toast_title, "%s", t); snprintf(toast_body, sizeof toast_body, "%s", b); toast_until = SDL_GetTicksNS() + 3000000000ull; }
+static void sn_dir(char *out, size_t n) { snprintf(out, n, "%ssnapshots/%s", base, save_stem()); }
+static void sn_path(int e, char *out, size_t n) {
+    char d[800]; sn_dir(d, sizeof d);
+    if (e < SN_SLOTS) snprintf(out, n, "%s/slot%d.dbzs", d, e + 1); else if (e < SN_UNDO) snprintf(out, n, "%s/auto%d.dbzs", d, e - SN_SLOTS + 1); else snprintf(out, n, "%s/undo.dbzs", d);
+}
+static const char *sn_name(int e) {
+    static char s[64];
+    if (e < SN_SLOTS) snprintf(s, sizeof s, "Slot %d", e + 1); else if (e < SN_UNDO) snprintf(s, sizeof s, "Auto %d", e - SN_SLOTS + 1); else snprintf(s, sizeof s, "Undo load");
+    return s;
+}
+static void sn_when(int e, char *out, size_t n) { time_t t = (time_t)sn_info[e].when; struct tm *tm = localtime(&t); if (tm) strftime(out, n, "%Y-%m-%d %H:%M:%S", tm); else snprintf(out, n, "?"); }
+static void sn_when_short(int e, char *out, size_t n) {                      /* the list's right column: "12-11 16:32" (the year too when it is not this one) */
+    time_t t = (time_t)sn_info[e].when, now = time(NULL); struct tm a = *localtime(&now), *tm = localtime(&t);
+    if (!tm) { snprintf(out, n, "?"); return; } strftime(out, n, tm->tm_year == a.tm_year ? "%m-%d %H:%M" : "%Y-%m-%d", tm);
+}
+static void sn_scan_one(int e) { char p[1000]; sn_path(e, p, sizeof p); sn_have[e] = rt_snap_info(p, &sn_info[e]) == NULL; }
+static void sn_scan(void) { for (int e = 0; e < SN_N; e++) sn_scan_one(e); }
+static int sn_busy(void) { return rt_eeprom_idle_frames() < 30; }          /* the game is writing its save: a snapshot now would catch it half way */
+static void sn_take(int e, int quiet) {
+    if (e < 0 || e >= SN_N) return;
+    if (sn_busy()) { sn_pending = e; sn_pending_quiet = quiet; if (!quiet) toast("Snapshot", "The game is saving: the snapshot is taken as soon as it has finished."); return; }
+    char d[800], p[1000]; sn_dir(d, sizeof d); SDL_CreateDirectory(d); sn_path(e, p, sizeof p);
+    const char *err = rt_snap_write(p, APP_VERSION, fb[0], fb[1]);
+    sn_scan_one(e);
+    if (err) { dl_open(DL_INFO, 0, "Snapshot", err, "OK", NULL, 0); return; }
+    if (e < SN_SLOTS && g_set.snap_slot != e + 1) { g_set.snap_slot = e + 1; settings_save(); }
+    if (!quiet) { char m[200]; snprintf(m, sizeof m, "The game as it is now is in %s. F7 loads it, Shift+F5 lists all snapshots.", sn_name(e)); toast("Snapshot taken", m); }
+}
+static void sn_load(int e, int force) {
+    if (e < 0 || e >= SN_N) return;
+    if (!sn_have[e]) { char m[200]; snprintf(m, sizeof m, "%s is empty. F5 takes a snapshot.", sn_name(e)); toast("Snapshots", m); return; }
+    if (sn_busy()) { sn_pending_load = e; toast("Snapshot", "The game is saving: the snapshot is loaded as soon as it has finished."); return; }
+    rt_eeprom_flush_now();                                                   /* the save file is up to date before the game changes under it */
+    char d[800], p[1000], u[1000], un[1100]; sn_dir(d, sizeof d); SDL_CreateDirectory(d); sn_path(e, p, sizeof p); sn_path(SN_UNDO, u, sizeof u); snprintf(un, sizeof un, "%s.new", u);
+    const char *werr = rt_snap_write(un, APP_VERSION, fb[0], fb[1]);       /* the game as it is now, for "Undo the last load" */
+    char m[700]; int r = rt_snap_load(p, APP_VERSION, force, m, sizeof m);
+    if (r) {
+        remove(un);
+        if (r == 2) { char q[900]; snprintf(q, sizeof q, "%s\n\nLoad it anyway? The game may show the files of the mods loaded now where the snapshot had others. Your save is not changed either way.", m); dl_open(DL_SNAPMODS, e, "Snapshot", q, "Load anyway", "Cancel", 1); }
+        else dl_open(DL_INFO, 0, "Snapshot", m, "OK", NULL, 0);
+        return;
+    }
+    if (!werr) { remove(u); rename(un, u); }
+    if (rt_language != g_set.language && is_eu()) { g_set.language = rt_language; settings_save(); }   /* the snapshot's language (the game's texts in RAM are in it) */
+    was_idle = 1; if (astream) SDL_ClearAudioStream(astream);
+    sn_auto_frames = 0; sn_scan_one(SN_UNDO);
+    if (e < SN_SLOTS && g_set.snap_slot != e + 1) { g_set.snap_slot = e + 1; settings_save(); }
+    char w[40], t[300]; sn_when(e, w, sizeof w);
+    snprintf(t, sizeof t, "%s (%s). %s", sn_name(e), w, e == SN_UNDO ? "Loading it again goes back." : "Game > Snapshots > Undo the last load goes back.");
+    toast("Snapshot loaded", t); sync_menu();
+}
+static void sn_delete(int e) { char p[1000]; sn_path(e, p, sizeof p); remove(p); sn_scan_one(e); }
+static void sn_frame(void) {                                                 /* after every frame the game ran */
+    if (sn_pending >= 0 && !sn_busy()) { int e = sn_pending; sn_pending = -1; sn_take(e, sn_pending_quiet); }
+    if (sn_pending_load >= 0 && !sn_busy()) { int e = sn_pending_load; sn_pending_load = -1; sn_load(e, 0); }
+    if (g_set.snap_auto && ++sn_auto_frames >= (unsigned)g_set.snap_auto * 3600u) {   /* minutes of play at 60 frames a second */
+        sn_auto_frames = 0; int e = SN_SLOTS; int64_t oldest = INT64_MAX;
+        for (int k = SN_SLOTS; k < SN_UNDO; k++) { sn_scan_one(k); if (!sn_have[k]) { e = k; break; } if (sn_info[k].when < oldest) { oldest = sn_info[k].when; e = k; } }
+        sn_take(e, 1);
+    }
+}
+static const char *lang_name(int l) { static const char *const n[6] = { "?", "English", "French", "German", "Italian", "Spanish" }; return n[l >= 1 && l <= 5 ? l : 0]; }
+static void sn_key(SDL_Scancode sc) {
+    switch (sc) {
+    case SDL_SCANCODE_UP: if (sn_sel > 0) sn_sel--; break;
+    case SDL_SCANCODE_DOWN: if (sn_sel + 1 < SN_N) sn_sel++; break;
+    case SDL_SCANCODE_RETURN: case SDL_SCANCODE_SPACE: case SDL_SCANCODE_KP_ENTER:
+        if (sn_have[sn_sel]) { sn_open = 0; sn_load(sn_sel, 0); }
+        else if (sn_sel < SN_SLOTS) sn_take(sn_sel, 0);
+        break;
+    case SDL_SCANCODE_S:
+        if (sn_sel >= SN_SLOTS) break;
+        if (sn_have[sn_sel]) { char w[40], m[300]; sn_when(sn_sel, w, sizeof w); snprintf(m, sizeof m, "Replace the snapshot in %s (made %s) with the game as it is now?", sn_name(sn_sel), w); dl_open(DL_SNAPSAVE, sn_sel, "Snapshot", m, "Replace", "Cancel", 1); }
+        else sn_take(sn_sel, 0);
+        break;
+    case SDL_SCANCODE_DELETE: case SDL_SCANCODE_BACKSPACE:
+        if (sn_have[sn_sel]) { char m[200]; snprintf(m, sizeof m, "Delete the snapshot in %s? (Your save file is not touched.)", sn_name(sn_sel)); dl_open(DL_SNAPDEL, sn_sel, "Snapshot", m, "Delete", "Cancel", 1); }
+        break;
+    case SDL_SCANCODE_O: { char d[800]; sn_dir(d, sizeof d); SDL_CreateDirectory(d); menu_open_path(d); break; }
+    case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_F5: sn_open = 0; break;
+    default: break;
+    }
+}
+static void sn_draw(void) {
+    static UiRow rows[SN_N]; static char lab[SN_N][120], rt[SN_N][60];
+    for (int e = 0; e < SN_N; e++) {
+        int quick = e < SN_SLOTS && e + 1 == g_set.snap_slot, bad = sn_have[e] && strcmp(sn_info[e].version, APP_VERSION);
+        snprintf(lab[e], sizeof lab[0], "%s%s", sn_name(e), quick ? " (F5)" : "");
+        if (sn_have[e]) sn_when_short(e, rt[e], sizeof rt[0]); else snprintf(rt[e], sizeof rt[0], "empty");
+        rows[e] = (UiRow){ lab[e], rt[e], 0, -1, 0, !sn_have[e] && e >= SN_SLOTS, bad, quick };
+    }
+    static char note[900]; int n = 0; const SnapInfo *s = &sn_info[sn_sel];
+    if (!sn_have[sn_sel]) n += snprintf(note + n, sizeof note - n, "%s", sn_sel < SN_SLOTS ? "Empty. Enter / A or S takes a snapshot of the game as it is now." : sn_sel < SN_UNDO ? "Taken by itself every few minutes of play (Game > Snapshots)." : "Undo load: the game as it was before a snapshot was loaded (comes with the first load).");
+    else {
+        char w[40]; sn_when(sn_sel, w, sizeof w); unsigned long long sec = s->frames * 263ull * 355 * 6 / 33513982ull;
+        n += snprintf(note + n, sizeof note - n, "%sTaken %s, %llu:%02llu:%02llu after the game was started.", sn_sel == SN_UNDO ? "The game as it was before the last load. " : sn_sel + 1 == g_set.snap_slot && sn_sel < SN_SLOTS ? "Quick slot (F5 takes, F7 loads). " : "", w, sec / 3600, sec / 60 % 60, sec % 60);
+        if (strcmp(s->version, APP_VERSION)) n += snprintf(note + n, sizeof note - n, "  Made by version %s: only that version can load it.", s->version);
+        else if (s->mods != rt_mods_fingerprint()) n += snprintf(note + n, sizeof note - n, "  Made with other mods than the ones loaded now.");
+        if (s->language != rt_language && is_eu()) n += snprintf(note + n, sizeof note - n, "  In %s: loading it switches the game to %s.", lang_name(s->language), lang_name(s->language));
+        n += snprintf(note + n, sizeof note - n, "  Loading it never changes your save file.");
+    }
+    ui_list("Snapshots", save_stem(), rows, SN_N, sn_sel, &sn_top, note,
+            sn_sel < SN_SLOTS ? "Enter / A: load    S / Y: take here    Del: delete    O: folder    Esc / B: close" : "Enter / A: load    Del: delete    O: folder    Esc / B: close");
+    if (sn_have[sn_sel]) ui_list_image(sn_info[sn_sel].preview, SNAP_PREV_W, SNAP_PREV_H);
+}
+
 static void handle(int id) {
     switch (id) {
     case MI_PAUSE: paused = !paused; break;
@@ -509,11 +630,16 @@ static void handle(int id) {
     case MI_WEBSITE: menu_open_path(REPO_URL); break;
     case MI_DISCORD: menu_open_path(DISCORD_URL); break;
     case MI_UPD_AUTO: g_set.update_check = !g_set.update_check; break;
-    case MI_CHEATS: ch_open = !ch_open; if (ch_open) { ed_open = 0; bk_open = 0; md_open = 0; ch_refilter(); } break;
-    case MI_MODS: if (md_open) md_close(); else { md_open = 1; ed_open = 0; ch_open = 0; bk_open = 0; if (md_sel >= g_nmods) md_sel = 0; } break;
-    case MI_BACKUPS: bk_open = !bk_open; if (bk_open) { ed_open = 0; ch_open = 0; md_open = 0; rt_eeprom_flush_now(); bk_scan(); } break;
+    case MI_CHEATS: ch_open = !ch_open; if (ch_open) { ed_open = 0; bk_open = 0; md_open = 0; sn_open = 0; ch_refilter(); } break;
+    case MI_MODS: if (md_open) md_close(); else { md_open = 1; ed_open = 0; ch_open = 0; bk_open = 0; sn_open = 0; if (md_sel >= g_nmods) md_sel = 0; } break;
+    case MI_BACKUPS: bk_open = !bk_open; if (bk_open) { ed_open = 0; ch_open = 0; md_open = 0; sn_open = 0; rt_eeprom_flush_now(); bk_scan(); } break;
+    case MI_SNAPS: sn_open = !sn_open; if (sn_open) { ed_open = 0; ch_open = 0; md_open = 0; bk_open = 0; sn_scan(); if (sn_sel >= SN_N) sn_sel = 0; } break;
+    case MI_SNAP_SAVE: sn_take(g_set.snap_slot - 1, 0); break;
+    case MI_SNAP_LOAD: sn_scan(); sn_load(g_set.snap_slot - 1, 0); break;
+    case MI_SNAP_UNDO: sn_scan(); if (sn_have[SN_UNDO]) sn_load(SN_UNDO, 0); else toast("Snapshots", "No snapshot was loaded yet, nothing to undo."); break;
+    case MI_SNAP_AUTO: g_set.snap_auto = g_set.snap_auto ? 0 : 5; sn_auto_frames = 0; break;
     case MI_CHEATS_OFF: for (int i = 0; i < g_ncheats; i++) g_cheats[i].on = 0; cheats_save(); break;
-    case MI_CONTROLS: ed_open = !ed_open; ed_wait = 0; if (ed_open) { ch_open = 0; bk_open = 0; md_open = 0; } if (!ed_open) controls_save(); break;
+    case MI_CONTROLS: ed_open = !ed_open; ed_wait = 0; if (ed_open) { ch_open = 0; bk_open = 0; md_open = 0; sn_open = 0; } if (!ed_open) controls_save(); break;
     case MI_ABOUT: { char vt[300] = "", vp[800], m[1400]; snprintf(vp, sizeof vp, "%sversion.txt", base); FILE *vf = fopen(vp, "r");
         if (vf) { size_t n = fread(vt, 1, sizeof vt - 1, vf); vt[n] = 0; fclose(vf); }
         snprintf(m, sizeof m, APP_TITLE " " APP_VERSION "\nGame code %.4s\n\nA native PC version of the Nintendo DS game, recompiled from your own ROM.\nNo game files are included.\n\nLicense: GNU GPL v3 or later (LICENSE and NOTICE in the project)\n%s\n" REPO_URL, ram + 0x3FFE00 + 0xC, vt);
@@ -744,24 +870,26 @@ int main(int argc, char **argv) {
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN: {
                 int b = ev.gbutton.button;
                 SDL_Scancode as = b == SDL_GAMEPAD_BUTTON_DPAD_UP ? SDL_SCANCODE_UP : b == SDL_GAMEPAD_BUTTON_DPAD_DOWN ? SDL_SCANCODE_DOWN : b == SDL_GAMEPAD_BUTTON_DPAD_LEFT ? SDL_SCANCODE_LEFT : b == SDL_GAMEPAD_BUTTON_DPAD_RIGHT ? SDL_SCANCODE_RIGHT
-                                : b == SDL_GAMEPAD_BUTTON_SOUTH ? SDL_SCANCODE_RETURN : b == SDL_GAMEPAD_BUTTON_EAST ? SDL_SCANCODE_ESCAPE : SDL_SCANCODE_UNKNOWN;
+                                : b == SDL_GAMEPAD_BUTTON_SOUTH ? SDL_SCANCODE_RETURN : b == SDL_GAMEPAD_BUTTON_EAST ? SDL_SCANCODE_ESCAPE : b == SDL_GAMEPAD_BUTTON_NORTH ? SDL_SCANCODE_S : SDL_SCANCODE_UNKNOWN;
                 if (dl_kind) dl_key(as);
                 else if (ed_open) ed_pad(b);
                 else if (ch_open) ch_key(as);
                 else if (bk_open) bk_key(as);
                 else if (md_open) md_key(as);
+                else if (sn_open) sn_key(as);
                 break; }
             case SDL_EVENT_MOUSE_WHEEL:
                 if (dl_kind) break;
-                { int d = ev.wheel.y > 0 ? -1 : ev.wheel.y < 0 ? 1 : 0; for (int r = 0; r < 3 && d; r++) { if (ch_open) ch_key(d < 0 ? SDL_SCANCODE_UP : SDL_SCANCODE_DOWN); else if (bk_open) bk_key(d < 0 ? SDL_SCANCODE_UP : SDL_SCANCODE_DOWN); else if (md_open) md_key(d < 0 ? SDL_SCANCODE_UP : SDL_SCANCODE_DOWN); else if (ed_open && !ed_wait) ed_key(d < 0 ? SDL_SCANCODE_UP : SDL_SCANCODE_DOWN); } }
+                { int d = ev.wheel.y > 0 ? -1 : ev.wheel.y < 0 ? 1 : 0; for (int r = 0; r < 3 && d; r++) { if (ch_open) ch_key(d < 0 ? SDL_SCANCODE_UP : SDL_SCANCODE_DOWN); else if (bk_open) bk_key(d < 0 ? SDL_SCANCODE_UP : SDL_SCANCODE_DOWN); else if (md_open) md_key(d < 0 ? SDL_SCANCODE_UP : SDL_SCANCODE_DOWN); else if (sn_open) sn_key(d < 0 ? SDL_SCANCODE_UP : SDL_SCANCODE_DOWN); else if (ed_open && !ed_wait) ed_key(d < 0 ? SDL_SCANCODE_UP : SDL_SCANCODE_DOWN); } }
                 break;
             case SDL_EVENT_KEY_DOWN:
-                if (ev.key.repeat && !((ed_open && !ed_wait) || ch_open || bk_open || md_open || dl_kind)) break;
+                if (ev.key.repeat && !((ed_open && !ed_wait) || ch_open || bk_open || md_open || sn_open || dl_kind)) break;
                 if (dl_kind) { dl_key(ev.key.scancode); break; }
                 if (ed_open) { ed_key(ev.key.scancode); break; }
                 if (ch_open) { ch_key(ev.key.scancode); break; }
                 if (bk_open) { bk_key(ev.key.scancode); break; }
                 if (md_open) { md_key(ev.key.scancode); break; }
+                if (sn_open) { sn_key(ev.key.scancode); break; }
                 switch (ev.key.scancode) {
                 case SDL_SCANCODE_P: handle(MI_PAUSE); break;
                 case SDL_SCANCODE_TAB: handle(MI_TURBO); break;
@@ -770,9 +898,9 @@ int main(int argc, char **argv) {
                 case SDL_SCANCODE_F2: handle(g_set.layout == LAYOUT_STACKED ? MI_SIDE : g_set.layout == LAYOUT_SIDE ? MI_WIDE : MI_STACKED); break;
                 case SDL_SCANCODE_F3: { int i = 0; while (i < 5 && sizes[i] != g_set.window_scale) i++; handle(MI_SIZE1 + (i + 1) % 6); break; }
                 case SDL_SCANCODE_F4: handle((ev.key.mod & SDL_KMOD_SHIFT) ? MI_MODS : MI_CHEATS); break;
-                case SDL_SCANCODE_F5: handle(MI_LANG1 + g_set.language % 5); break;                 /* next language (European release) */
+                case SDL_SCANCODE_F5: if (ev.key.mod & SDL_KMOD_CTRL) handle(MI_LANG1 + g_set.language % 5); else handle((ev.key.mod & SDL_KMOD_SHIFT) ? MI_SNAPS : MI_SNAP_SAVE); break;   /* Ctrl+F5: next language (European release) */
                 case SDL_SCANCODE_F6: handle(MI_UPDATE); break;
-                case SDL_SCANCODE_F7: handle(MI_DISCORD); break;
+                case SDL_SCANCODE_F7: handle((ev.key.mod & SDL_KMOD_CTRL) ? MI_DISCORD : MI_SNAP_LOAD); break;
                 case SDL_SCANCODE_F8: handle(MI_BACKUPS); break;
                 case SDL_SCANCODE_F10: handle(MI_BUG); break;
                 case SDL_SCANCODE_F9: handle(MI_SWAP); break;
@@ -785,8 +913,8 @@ int main(int argc, char **argv) {
                 break;
             case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: case SDL_EVENT_MOUSE_MOTION: {
                 upd_wx = ev.type == SDL_EVENT_MOUSE_MOTION ? ev.motion.x : ev.button.x; upd_wy = ev.type == SDL_EVENT_MOUSE_MOTION ? ev.motion.y : ev.button.y;
-                if (!dl_kind && !ch_open && !bk_open && !md_open && !ed_open && ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT && upd_banner_click(upd_wx, upd_wy)) break;
-                if (dl_kind || ch_open || bk_open || md_open || ed_open) {                  /* the window's panels take the mouse (window coordinates) */
+                if (!dl_kind && !ch_open && !bk_open && !md_open && !sn_open && !ed_open && ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT && upd_banner_click(upd_wx, upd_wy)) break;
+                if (dl_kind || ch_open || bk_open || md_open || sn_open || ed_open) {                  /* the window's panels take the mouse (window coordinates) */
                     float wx = ev.type == SDL_EVENT_MOUSE_MOTION ? ev.motion.x : ev.button.x, wy = ev.type == SDL_EVENT_MOUSE_MOTION ? ev.motion.y : ev.button.y;
                     int click = ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT;
                     if (dl_kind) { int b = ui_button_at(wx, wy); if (b >= 0) { dl_sel = b; if (click) dl_answer(b); } }
@@ -794,8 +922,9 @@ int main(int argc, char **argv) {
                         if (r >= 0 && ch_open && r < ch_nvis) { if (click) { ch_sel = r; ch_choose(ch_vis[r]); } }
                         else if (r >= 0 && bk_open && r < bk_n) { if (click) { bk_sel = r; bk_key(SDL_SCANCODE_RETURN); } }
                         else if (r >= 0 && md_open && r < g_nmods) { if (click) { md_sel = r; md_key(SDL_SCANCODE_RETURN); } }
+                        else if (r >= 0 && sn_open && r < SN_N) { if (click) { sn_sel = r; sn_key(SDL_SCANCODE_RETURN); } }
                         else if (ed_open && !ed_wait) { int er, ec; if (ui_cell_at(wx, wy, &er, &ec) && er < K_COUNT) { ed_row = er; if (ec >= 0) ed_col = ec; if (click && ec >= 0) { ed_msg[0] = 0; ed_wait = 1; } } else if (click && !ui_inside(wx, wy)) ed_key(SDL_SCANCODE_ESCAPE); }
-                        else if (click && !ui_inside(wx, wy)) { if (ch_open) handle(MI_CHEATS); else if (bk_open) bk_open = 0; else if (md_open) md_close(); else if (ed_open && !ed_wait) ed_key(SDL_SCANCODE_ESCAPE); } }
+                        else if (click && !ui_inside(wx, wy)) { if (ch_open) handle(MI_CHEATS); else if (bk_open) bk_open = 0; else if (md_open) md_close(); else if (sn_open) sn_open = 0; else if (ed_open && !ed_wait) ed_key(SDL_SCANCODE_ESCAPE); } }
                     mouse = 0; break;
                 }
                 SDL_ConvertEventToRenderCoordinates(ren, &ev);
@@ -813,7 +942,7 @@ int main(int argc, char **argv) {
         }
         for (int id; (id = menu_poll()); ) handle(id);
         if (!running) break;
-        int idle = paused || ed_open || ch_open || bk_open || md_open || dl_kind || (g_set.pause_unfocused && !focused);
+        int idle = paused || ed_open || ch_open || bk_open || md_open || sn_open || dl_kind || (g_set.pause_unfocused && !focused);
         touch_down = mouse && !idle;
         if (idle && !paused) was_idle = 1;
         if (!idle) {
@@ -823,6 +952,7 @@ int main(int argc, char **argv) {
             host_ext = ext;
             gx_scale = g_set.res3d; gx_smooth = 0;  /* smooth textures are switched off for now: the DS look of the sprites is kept */ rt_hd_text = g_set.hd_text;
             run_frame(); rt_eeprom_frame(); cheats_apply();
+            sn_frame();
             { int l = cheats_language_tick(g_set.language); if (l != g_set.language) { g_set.language = rt_language = l; settings_save(); sync_menu(); } }
             if (++save_tick >= 30) { save_tick = 0; rt_eeprom_flush(); }           /* written once the game has finished its save (rt_eeprom_flush waits for it) */
             { static int told; if (rt_save_refused && !told && !dl_kind) { told = 1;
@@ -849,8 +979,9 @@ int main(int argc, char **argv) {
         if (ch_open) ch_draw();
         if (bk_open) bk_draw();
         if (md_open) md_draw();
+        if (sn_open) sn_draw();
         if (dl_kind) { const char *bt[2] = { dl_btn_text(0), dl_n > 1 ? dl_btn_text(1) : NULL }; ui_dialog(dl_title, dl_text, bt, dl_n, dl_sel); }
-        if (!ed_open && !ch_open && !bk_open && !md_open && !dl_kind) upd_draw();
+        if (!ed_open && !ch_open && !bk_open && !md_open && !sn_open && !dl_kind) { if (SDL_GetTicksNS() < toast_until) ui_banner(toast_title, toast_body, -1, 0, 0); else upd_draw(); }
         ui_present();
         SDL_RenderPresent(ren);
         if (turbo && !idle) next = SDL_GetTicksNS();                                  /* fast forward: no pacing */

@@ -11,7 +11,7 @@ static char ini_path[600], ctl_path[600];
 static void defaults(void) {
     memset(&g_set, 0, sizeof g_set);
     g_set.layout = LAYOUT_STACKED; g_set.window_scale = 2; g_set.integer_scaling = 0; g_set.smooth = 0;
-    g_set.volume = 100; g_set.audio_latency_ms = 0; g_set.pause_unfocused = 0; g_set.show_fps = 1; g_set.save_slot = 1; g_set.language = 1; g_set.update_check = 1; g_set.res3d = 1; g_set.hd_text = 0; g_set.wide_corner = 1; g_set.wide_size = 33; g_set.wide_opacity = 100; g_set.wide_autohide = 0;
+    g_set.volume = 100; g_set.audio_latency_ms = 0; g_set.pause_unfocused = 0; g_set.show_fps = 1; g_set.save_slot = 1; g_set.snap_slot = 1; g_set.snap_auto = 5; g_set.language = 1; g_set.update_check = 1; g_set.res3d = 1; g_set.hd_text = 0; g_set.wide_corner = 1; g_set.wide_size = 33; g_set.wide_opacity = 100; g_set.wide_autohide = 0;
 }
 
 static char *trim(char *s) {
@@ -50,6 +50,8 @@ void settings_load(const char *dir) {
         else if (!strcmp(k, "save_slot")) g_set.save_slot = n < 1 ? 1 : n > 5 ? 5 : n;
         else if (!strcmp(k, "language")) { static const char *const ln[6] = { "", "english", "french", "german", "italian", "spanish" }; for (int i = 1; i <= 5; i++) if (!SDL_strcasecmp(v, ln[i])) g_set.language = i; }
         else if (!strcmp(k, "update_check")) g_set.update_check = n != 0;
+        else if (!strcmp(k, "snap_slot")) g_set.snap_slot = n < 1 ? 1 : n > 8 ? 8 : n;
+        else if (!strcmp(k, "snap_auto")) g_set.snap_auto = n <= 0 ? 0 : n > 120 ? 120 : n;
         else if (!strcmp(k, "mods_off")) snprintf(g_set.mods_off, sizeof g_set.mods_off, "%s", v);
         else if (!strcmp(k, "rom")) snprintf(g_set.rom, sizeof g_set.rom, "%s", v);
     }
@@ -77,6 +79,7 @@ void settings_save(void) {
       fprintf(f, "# the game's language (European release only, the USA one is English): english, french, german, italian or spanish (Game > Language)\nlanguage = %s\n", ln[g_set.language >= 1 && g_set.language <= 5 ? g_set.language : 1]); }
     fprintf(f, "# look for a new version when the game starts (0/1)\nupdate_check = %d\n", g_set.update_check);
     fprintf(f, "# save slot 1 to 5 (Game > Save slot): each has its own save file\nsave_slot = %d\n", g_set.save_slot);
+    fprintf(f, "# snapshots (Game > Snapshots): the quick slot 1 to 8 (F5 takes, F7 loads), and an automatic snapshot every N minutes of play (0 = off)\nsnap_slot = %d\nsnap_auto = %d\n", g_set.snap_slot, g_set.snap_auto);
     fprintf(f, "# mods turned off (folder names in the mods folder, separated by ;), set in Game > Mods\nmods_off = %s\n", g_set.mods_off);
     fprintf(f, "# path of your ROM; empty = the first .nds in the rom folder next to game\nrom = %s\n", g_set.rom);
     fclose(f);

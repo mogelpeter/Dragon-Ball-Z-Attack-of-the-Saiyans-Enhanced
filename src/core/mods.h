@@ -34,3 +34,4 @@ int rt_mods_apply(FILE *rom);
 /* Card reads: the bytes at ROM address addr after the mods (patched file table, mod files placed past the ROM's end). */
 void rt_mods_overlay(uint32_t addr, uint8_t *buf, uint32_t len);
 int rt_mods_active(void);       /* mods loaded in this run */
+uint32_t rt_mods_fingerprint(void);   /* 0 without mods, else a hash of what the mods change (snapshots made with other mods are told apart) */
