@@ -34,6 +34,8 @@ static struct { int on; char title[160], info[160], note[1200], foot[200]; UiRow
 static struct { int on; char title[160], text[1600], btn[4][48]; int n, sel; } D;
 #define TROWS 24
 static struct { int on; char title[160], head[3][48], lab[TROWS][48], sub[TROWS][64], cell[TROWS][2][64], note[400], foot[200]; int n, first, sel_row, sel_col, wait, flash; Geo geo; } T;
+static struct { int on; char title[160], body[600]; int pct, closable, hot; } B;
+static int g_ban[4], g_banx[4];                                                /* the strip and its x (output pixels), 0 size = none */
 static int g_cell[TROWS][2][4], g_tlab[TROWS][4], g_tn;
 /* hit areas of the last drawn frame (output pixels) */
 static int g_row_y[MAXROWS][2], g_row_first, g_panel[4], g_btn[4][4], g_nbtn;
@@ -127,6 +129,14 @@ void ui_table(const char *title, const char *const heads[3], const char *const *
         h = mixs(h, T.lab[i]); h = mixs(h, T.sub[i]); h = mixs(h, T.cell[i][0]); h = mixs(h, T.cell[i][1]);
     }
     int extra[7] = { n, t, sel_row, sel_col, wait, flash, g.shown }; g_hash = mix(h, extra, sizeof extra);
+}
+
+void ui_banner(const char *title, const char *body, int pct, int closable, int hot) {
+    if (!g_ren) return;
+    out_size();
+    B.on = 1; cpy(B.title, sizeof B.title, title); cpy(B.body, sizeof B.body, body); B.pct = pct > 100 ? 100 : pct; B.closable = closable; B.hot = hot;
+    uint64_t h = mix(g_hash ? g_hash : 0xCBF29CE484222325ull, "B", 1); h = mixs(h, B.title); h = mixs(h, B.body);
+    int extra[3] = { B.pct, B.closable, B.hot }; g_hash = mix(h, extra, sizeof extra);
 }
 
 /* ---- drawing */
@@ -300,13 +310,43 @@ static void draw_dialog(void) {
     }
 }
 
+static void draw_banner(void) {                                               /* bottom strip: the game stays visible above it */
+    float px = base_px() * 0.9f; int line = px > 22 ? 3 : 2, pad = (int)(px * 0.8f);
+    int pw = (int)(px * 34); if (pw > g_w - (int)(px * 0.6f)) pw = g_w - (int)(px * 0.6f);
+    int xs = B.closable ? (int)(px * 1.5f) : 0;
+    float bp = px * 0.85f; char ln[3][200]; int nl = wrap_lines(B.body, pw - 2 * pad - xs, bp, ln, 3);
+    int th = (int)(px * 1.5f), lh = (int)(bp * 1.3f), barh = B.pct >= 0 ? (int)(px * 0.7f) + pad / 2 : 0;
+    int ph = pad / 2 + th + nl * lh + barh + pad / 2 + line;
+    int x0 = (g_w - pw) / 2, y0 = g_h - ph - (int)(px * 0.3f);
+    fill(x0, y0, pw, ph, B.hot == 1 ? 0x15295Au : C_BG, 240);
+    frame(x0, y0, pw, ph, line, C_FRAME);
+    g_ban[0] = x0; g_ban[1] = y0; g_ban[2] = pw; g_ban[3] = ph;
+    text_fit(x0 + pad, y0 + pad / 2 + (th - (int)(px * 1.05f)) / 2, pw - 2 * pad - xs, px * 1.05f, C_GOLD, B.title);
+    int y = y0 + pad / 2 + th;
+    for (int k = 0; k < nl; k++, y += lh) text(x0 + pad, y, bp, k ? C_DIM : C_TEXT, ln[k]);
+    if (B.pct >= 0) {                                                              /* the progress bar */
+        int bx = x0 + pad, bw = pw - 2 * pad, bh = (int)(px * 0.7f), by = y + pad / 4;
+        fill(bx, by, bw, bh, C_BTN, 255); fill(bx, by, bw * (B.pct < 0 ? 0 : B.pct) / 100, bh, C_FRAME, 255); frame(bx, by, bw, bh, 1, C_LINE);
+    }
+    g_banx[2] = g_banx[3] = 0;
+    if (B.closable) {                                                              /* the x: hides the strip */
+        int s = (int)(px * 1.2f), bx = x0 + pw - line - (int)(px * 0.3f) - s, by = y0 + line + (int)(px * 0.3f);
+        fill(bx, by, s, s, B.hot == 2 ? C_SEL : C_BTN, 255); frame(bx, by, s, s, 1, B.hot == 2 ? C_WHITE : C_LINE);
+        int w = rt_ui_text_width(px, "x"); text(bx + (s - w) / 2, by + (s - (int)px) / 2 - (int)(px * 0.1f), px, C_WHITE, "x");
+        g_banx[0] = bx; g_banx[1] = by; g_banx[2] = s; g_banx[3] = s;
+    }
+}
+
 void ui_present(void) {
-    if (!g_ren || (!L.on && !D.on && !T.on)) { L.on = D.on = T.on = 0; g_hash = 0; return; }
+    if (!B.on) g_ban[2] = g_ban[3] = g_banx[2] = g_banx[3] = 0;
+    if (!g_ren || (!L.on && !D.on && !T.on && !B.on)) { L.on = D.on = T.on = B.on = 0; g_hash = 0; return; }
     out_size();
-    if (!g_px || !g_tex) { L.on = D.on = T.on = 0; g_hash = 0; return; }
+    if (!g_px || !g_tex) { L.on = D.on = T.on = B.on = 0; g_hash = 0; return; }
     if (g_hash != g_drawn_hash) {
-        for (int i = 0; i < g_w * g_h; i++) g_px[i] = 0x8C000000u;          /* the game, darkened behind the panel */
+        uint32_t back = L.on || D.on || T.on ? 0x8C000000u : 0;                  /* the game, darkened behind a panel; a strip alone leaves it clear */
+        for (int i = 0; i < g_w * g_h; i++) g_px[i] = back;
         g_nbtn = 0; g_tn = 0; for (int i = 0; i < MAXROWS; i++) g_row_y[i][0] = g_row_y[i][1] = 0;
+        if (B.on) draw_banner();
         if (L.on) draw_list();
         if (T.on) draw_table();
         if (D.on) draw_dialog();
@@ -317,7 +357,7 @@ void ui_present(void) {
     SDL_SetRenderLogicalPresentation(g_ren, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
     SDL_RenderTexture(g_ren, g_tex, NULL, NULL);
     SDL_SetRenderLogicalPresentation(g_ren, lw, lh, mode);
-    L.on = D.on = T.on = 0; g_hash = 0;
+    L.on = D.on = T.on = B.on = 0; g_hash = 0;
 }
 
 /* mouse: SDL window coordinates -> output pixels */
@@ -328,6 +368,11 @@ int ui_row_at(float x, float y) {
     if (x < g_panel[0] || x >= g_panel[0] + g_panel[2]) return -1;
     for (int i = 0; i < MAXROWS; i++) if (g_row_y[i][1] > g_row_y[i][0] && y >= g_row_y[i][0] && y < g_row_y[i][1]) return g_row_first + i;
     return -1;
+}
+int ui_banner_at(float x, float y) {
+    to_px(&x, &y);
+    if (g_banx[2] && x >= g_banx[0] && x < g_banx[0] + g_banx[2] && y >= g_banx[1] && y < g_banx[1] + g_banx[3]) return 2;
+    return g_ban[2] && x >= g_ban[0] && x < g_ban[0] + g_ban[2] && y >= g_ban[1] && y < g_ban[1] + g_ban[3];
 }
 int ui_button_at(float x, float y) {
     to_px(&x, &y);

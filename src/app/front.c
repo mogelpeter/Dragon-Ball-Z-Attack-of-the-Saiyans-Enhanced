@@ -203,6 +203,8 @@ static int ver_newer(const char *a, const char *b) { for (int k = 0; k < 3; k++)
 static char upd_tag[40]; static SDL_AtomicInt upd_state;             /* 0 working, 1 newer release (upd_tag), 2 current, 3 no answer */
 static int upd_fetch(void) {
     static char body[16384]; char path[200]; snprintf(path, sizeof path, "/repos/%s/releases/latest", REPO_SLUG);
+    const char *fake = getenv("DBZ_FAKE_RELEASE");                     /* tests of the update strip without the network: the newest release's tag */
+    if (fake) { snprintf(upd_tag, sizeof upd_tag, "%s", fake); return ver_newer(upd_tag, APP_VERSION) ? 1 : 2; }
     if (!menu_http_get("api.github.com", path, body, sizeof body)) return 3;
     char *t = strstr(body, "\"tag_name\""); if (!t || !(t = strchr(t + 10, '"'))) return 3;
     t++; int i = 0; for (; i < 39 && t[i] && t[i] != '"'; i++) upd_tag[i] = t[i]; upd_tag[i] = 0;
@@ -261,40 +263,25 @@ static void upd_ask(int manual) {
         else menu_message(win, "Check for updates", "No published release was found (or there is no internet connection).\nYou have version " APP_VERSION ".");
     }
 }
-static void upd_draw(void) {                                           /* progress panel at the bottom of the window: title + percent, the step wrapped on two lines, a bar */
-    if (upd_job != 1) return; int w, h; layout_size(&w, &h); int cols = w / 8 - 2; if (cols > 60) cols = 60;
-    float y0 = h - 58.0f;
-    SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND); SDL_SetRenderDrawColor(ren, 10, 10, 14, 250); SDL_FRect bar = { 0, y0, (float)w, 58 }; SDL_RenderFillRect(ren, &bar);
-    SDL_SetRenderDrawColor(ren, 80, 200, 120, 255); SDL_FRect top = { 0, y0, (float)w, 1 }; SDL_RenderFillRect(ren, &top);
-    char b[160]; snprintf(b, sizeof b, "Updating to %s  %d%%", upd_tag, upd_pct < 0 ? 0 : upd_pct > 100 ? 100 : upd_pct);
-    SDL_SetRenderDrawColor(ren, 255, 255, 255, 255); SDL_RenderDebugText(ren, 6, y0 + 5, b);
-    const char *t = upd_msg; SDL_SetRenderDrawColor(ren, 190, 225, 255, 255);
-    for (int line = 0; line < 2 && *t; line++) {
-        while (*t == ' ') t++; int len = (int)strlen(t); if (len > cols) { len = cols; while (len > 0 && t[len] != ' ') len--; if (!len) len = cols; }
-        snprintf(b, sizeof b, "%.*s", len, t); SDL_RenderDebugText(ren, 6, y0 + 18 + 11.0f * line, b); t += len;
-    }
-    SDL_SetRenderDrawColor(ren, 60, 60, 72, 255); SDL_FRect bg = { 6, y0 + 44, (float)w - 12, 8 }; SDL_RenderFillRect(ren, &bg);
-    SDL_SetRenderDrawColor(ren, 80, 200, 120, 255); SDL_FRect fg = { 6, y0 + 44, ((float)w - 12) * (upd_pct < 0 ? 0 : upd_pct > 100 ? 100 : upd_pct) / 100.0f, 8 }; SDL_RenderFillRect(ren, &fg);
-}
-/* "Update available" entry inside the game window (no pop-up): a strip at the bottom, clicking it (or the update key F6) starts the background update; the x hides it for this session */
-static int upd_hidden; static float upd_mx = -1, upd_my = -1;
+/* the update in the game window (no pop-up), a strip at the bottom in the panels' style: "available" (click it or F6 starts the background update,
+   the x hides it for this session), then the progress with a bar */
+static int upd_hidden; static float upd_wx = -1, upd_wy = -1;               /* the mouse in window coordinates */
 static int upd_banner_on(void) { return upd_job == 0 && !upd_hidden && SDL_GetAtomicInt(&upd_state) == 1; }
-static void upd_banner_rect(SDL_FRect *r, SDL_FRect *x) { int w, h; layout_size(&w, &h); *r = (SDL_FRect){ 0, h - 40.0f, (float)w, 40 }; *x = (SDL_FRect){ (float)w - 26, h - 40.0f, 26, 20 }; }
-static int upd_banner_click(float mx, float my) {                      /* 1 = the click belonged to the strip */
-    if (!upd_banner_on()) return 0; SDL_FRect r, x; upd_banner_rect(&r, &x);
-    if (mx < r.x || mx >= r.x + r.w || my < r.y || my >= r.y + r.h) return 0;
-    if (mx >= x.x) upd_hidden = 1; else upd_run();
-    return 1;
+static int upd_banner_click(float wx, float wy) {                      /* 1 = the click belonged to the strip */
+    if (!upd_banner_on()) return 0; int at = ui_banner_at(wx, wy);
+    if (at == 2) upd_hidden = 1; else if (at == 1) upd_run();
+    return at != 0;
 }
-static void upd_banner_draw(void) {
-    if (!upd_banner_on()) return; SDL_FRect r, x; upd_banner_rect(&r, &x);
-    int hot = upd_mx >= r.x && upd_mx < r.x + r.w && upd_my >= r.y && upd_my < r.y + r.h;
-    SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND); SDL_SetRenderDrawColor(ren, hot ? 38 : 20, hot ? 90 : 60, hot ? 56 : 40, 245); SDL_RenderFillRect(ren, &r);
-    SDL_SetRenderDrawColor(ren, 80, 200, 120, 255); SDL_FRect ln = { r.x, r.y, r.w, 1 }; SDL_RenderFillRect(ren, &ln);
-    char b[160]; snprintf(b, sizeof b, "Update %s available", upd_tag);                  /* the window is only 256 units wide in the stacked layout: short lines */
-    SDL_SetRenderDrawColor(ren, 255, 255, 255, 255); SDL_RenderDebugText(ren, 6, r.y + 5, b); SDL_RenderDebugText(ren, 6, r.y + 17, "Click here to install it.");
-    SDL_SetRenderDrawColor(ren, 190, 225, 255, 255); SDL_RenderDebugText(ren, 6, r.y + 28, "Restarts when ready: save 1st");
-    SDL_SetRenderDrawColor(ren, 255, 255, 255, 255); SDL_RenderDebugText(ren, x.x + 9, r.y + 5, "x");
+static void upd_draw(void) {
+    char t[160], m[300];
+    if (upd_job == 1) {
+        int p = upd_pct < 0 ? 0 : upd_pct > 100 ? 100 : upd_pct;
+        snprintf(t, sizeof t, "Updating to %s  %d%%", upd_tag, p); ui_banner(t, upd_msg, p, 0, 0);
+    } else if (upd_banner_on()) {
+        snprintf(t, sizeof t, "Update %s available", upd_tag);
+        snprintf(m, sizeof m, "Click here or press F6 to install it.\nThe game restarts when it is ready: save first.");
+        ui_banner(t, m, -1, 1, ui_banner_at(upd_wx, upd_wy));
+    }
 }
 static void check_update(void) {                                       /* from the menu: asks right now */
     SDL_SetAtomicInt(&upd_state, upd_fetch()); upd_ask(1);
@@ -797,6 +784,8 @@ int main(int argc, char **argv) {
                 }
                 break;
             case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: case SDL_EVENT_MOUSE_MOTION: {
+                upd_wx = ev.type == SDL_EVENT_MOUSE_MOTION ? ev.motion.x : ev.button.x; upd_wy = ev.type == SDL_EVENT_MOUSE_MOTION ? ev.motion.y : ev.button.y;
+                if (!dl_kind && !ch_open && !bk_open && !md_open && !ed_open && ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT && upd_banner_click(upd_wx, upd_wy)) break;
                 if (dl_kind || ch_open || bk_open || md_open || ed_open) {                  /* the window's panels take the mouse (window coordinates) */
                     float wx = ev.type == SDL_EVENT_MOUSE_MOTION ? ev.motion.x : ev.button.x, wy = ev.type == SDL_EVENT_MOUSE_MOTION ? ev.motion.y : ev.button.y;
                     int click = ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT;
@@ -811,8 +800,7 @@ int main(int argc, char **argv) {
                 }
                 SDL_ConvertEventToRenderCoordinates(ren, &ev);
                 float x = ev.type == SDL_EVENT_MOUSE_MOTION ? ev.motion.x : ev.button.x, y = ev.type == SDL_EVENT_MOUSE_MOTION ? ev.motion.y : ev.button.y;
-                SDL_FRect t, b; screen_rects(&t, &b); upd_mx = x; upd_my = y;
-                if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT && !ed_open && !ch_open && !md_open && upd_banner_click(x, y)) break;
+                SDL_FRect t, b; screen_rects(&t, &b);
                 if (!ed_open && !ch_open && ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT && x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) mouse = 1;
                 if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP && ev.button.button == SDL_BUTTON_LEFT) mouse = 0;
                 last_mouse_ns = SDL_GetTicksNS();
@@ -862,7 +850,7 @@ int main(int argc, char **argv) {
         if (bk_open) bk_draw();
         if (md_open) md_draw();
         if (dl_kind) { const char *bt[2] = { dl_btn_text(0), dl_n > 1 ? dl_btn_text(1) : NULL }; ui_dialog(dl_title, dl_text, bt, dl_n, dl_sel); }
-        upd_draw(); upd_banner_draw();
+        if (!ed_open && !ch_open && !bk_open && !md_open && !dl_kind) upd_draw();
         ui_present();
         SDL_RenderPresent(ren);
         if (turbo && !idle) next = SDL_GetTicksNS();                                  /* fast forward: no pacing */

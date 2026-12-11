@@ -24,6 +24,10 @@ void ui_dialog(const char *title, const char *text, const char *const *buttons, 
    wait: the chosen cell waits for a press (drawn in yellow); flash: a row that was just changed (-1 none). */
 void ui_table(const char *title, const char *const heads[3], const char *const *labels, const char *const *subs, const char *const (*cells)[2], int n,
               int sel_row, int sel_col, int wait, int flash, int *top, const char *note, const char *foot);
+/* A strip at the bottom of the window over the running game (no darkening): a gold title, body text (word-wrapped, \n breaks, up to 3 lines),
+   a progress bar when pct >= 0 and an x button when closable. hot: 1 = the mouse is over the strip, 2 = over the x. */
+void ui_banner(const char *title, const char *body, int pct, int closable, int hot);
+int ui_banner_at(float x, float y);                     /* the last drawn strip: 0 not over it, 1 over the strip, 2 over its x */
 void ui_present(void);
 /* Mouse (window coordinates as in SDL events): the row or button under it in the last drawn panel, or -1. */
 int ui_row_at(float x, float y);
