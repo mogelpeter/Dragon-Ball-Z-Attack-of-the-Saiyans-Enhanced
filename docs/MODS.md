@@ -62,6 +62,31 @@ out of it at fixed places).
 - `pack` checks that the new file reads back to exactly the pixels you gave it. The packed data is not byte-equal to the game's
   (a different packer, the same format, about the same size); the game reads it the same way.
 
+### Sprites (`.chr`)
+
+Characters, enemies, field people and objects and menu icons are sprites (`dCHR`, `.chr`: `btl/ene`, `btl/pc`, `fld/chr/...`,
+`menu/icon`). `unpack` writes them as a **tile sheet**: the 8x8 tiles in the file's order, 16 per row. The game puts several tiles
+together into one part of a sprite (8x16, 16x32, 32x32 ...) and several parts into a frame; the sheet shows the tiles as they are stored,
+so a bigger part appears as a strip of its tiles (a 16x32 part is 8 tiles in a row: rows of two tiles one after the other). Recolouring
+works on the whole sheet; drawing over a part means drawing its tiles in that order.
+
+```
+dbzpack unpack data/data/btl/ene/ene010_01.chr pictures                  sheet of an enemy (palette 0)
+dbzpack unpack data/data/btl/ene/ene010_01.chr pictures --palette 2      the same sheet in palette 2
+dbzpack pack data/data/btl/ene/ene010_01.chr pictures/ene010_01.chr.png mods/my-mod/data/btl/ene/ene010_01.chr
+dbzpack info data/data/btl/ene/ene010_01.chr                             tiles, palettes, size
+```
+
+- **Palettes.** A sprite has 1 to 16 palettes of 16 colours (colour 0 is see-through). All of them are in the PNG's palette: entry
+  `p*16 + c` is colour `c` of palette `p`. Change a colour there to recolour everything drawn with it; this is the easy way to
+  recolour a character or an enemy. Which palette the game uses where is not decoded yet: enemies with several palettes keep colour
+  variants, menu icon files keep one palette per icon. `--palette N` shows the sheet in palette N (only how it looks: a tile stores
+  colour numbers 0..15, the palette comes from the game).
+- **Painting.** In a palette PNG paint with the colour numbers (any of the palettes' entries works, only `number mod 16` is kept). An
+  RGB / RGBA PNG is matched to one palette (`--palette N`, default 0); a new colour takes a colour number no tile uses, transparent
+  pixels and the colour of entry 0 become colour 0.
+- The sheet keeps its size (same number of tiles); the animation data (which tiles make which frame) is kept as it is.
+
 dbzpack needs the game program (`arm9.bin` from your ROM, in the game's `data` folder) for the packed formats and finds it by itself;
 `--arm9 <file>` names it. It never reads or writes the ROM.
 
@@ -147,5 +172,6 @@ ROM as before.
 - **New files** (a file the game does not have): the game finds its files by number from its own code and data, so a new file is only
   useful together with changed game code. Planned with new characters.
 - **New characters, new battles, new maps:** need changed game data tables and code hooks; planned on the roadmap (step 15).
-- **Other formats** (models / sprites `dCHR`, maps' extra data, sounds) have no unpack tool yet: replace them as whole files.
+- **Other formats** (maps' extra data, sounds) have no unpack tool yet: replace them as whole files. Sprites: the frames (which
+  tiles make a part, where parts sit, the timing) cannot be edited yet, and a sprite cannot get more tiles.
 - **Changed program code** (`arm9.bin` / `arm7.bin`): the program is recompiled to C when the game is built, so a mod cannot replace it.

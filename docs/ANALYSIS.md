@@ -98,6 +98,13 @@ kuririn tenshin yamcha), text tables `btl_mes_SYS/ITM/BLAST/TUT`, `cf_mes_TUT/ME
 
 ## dCHR format (partially decoded)
 `dCHR`, +4 = version (2), +5 = palette count n, +6 u16 = tile count t. Then n x 16-colour RGB555 palettes (32 B each) at +8, then t 8x8 4bpp tiles (32 B each, low nibble = left pixel), then an animation tail: `u32 count`, `u16 offsets[count]`, then per-animation byte streams (frame/part lists with small signed x/y offsets, tile index, attribute flags – exact layout not decoded; needs the sprite renderer code). Verified: all 470 files satisfy 8 + 32n + 32t <= size; a tile sheet of an enemy rendered correctly.
+Animation data (2026-12-11, partly): the `u16` offsets count from after the count word. Small sprites (field people / objects, 283 of
+433 files with animations parse fully this way): an animation is a list of frames `u8 parts, u8 duration, parts x (s8 x, s8 y, u8 tile,
+u8 attr)`, then a frame trailer (`00 00` for field sprites; longer and not decoded for battle sprites), ended by `00 00`. `attr` looks like
+the OAM size bits: bits 6-7 size, bits 2-3 shape (0 square, 1 wide, 2 tall: e.g. `88` = 16x32 = 8 tiles, `48` = 8x32, `06` = 16x8), bit 4
+horizontal flip; bits 0-1 unknown (set on shadows). Big enemies (`btl/ene`) use 8-byte parts with a `u16` tile number. Not used by
+`dbzpack` yet (it keeps the animation data as it is); in the game a mod with all `btl/ene` palettes changed recolours the enemies of
+the first fight (`ene008_01`, `ene010_01`).
 Note for the project: because the recomp lifts the game's own ARM9 code, the original parsers keep working; asset-format work is only needed for enhancements (HD backgrounds, replacing sprites), not for basic function.
 
 ## Code discovery results (`tools/analysis/cfg.py`, recursive descent from entry + 1528 push-lr starts)

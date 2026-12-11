@@ -2,6 +2,7 @@
 //! edited files back into the game's formats, for mods (docs/MODS.md). Works on files you extracted from your own ROM; it never
 //! reads or writes the ROM itself.
 mod bdat;
+mod chr;
 mod imp;
 mod png;
 mod sbtext;
@@ -14,6 +15,9 @@ const USAGE: &str = "dbzpack - pictures and texts of the game to PNG / text and 
   dbzpack pack <original game file> <picture.png> <new file>
                                                       the PNG back into the game's format (same size as the original)
   dbzpack info <game file>                            kind, size and colours of a picture
+      Sprites (dCHR: .chr files of characters, enemies, objects, menu icons) go the same way: unpack writes their tiles
+      as a sheet (16 tiles per row, in the file's order) with all their palettes in the PNG's palette; pack writes the
+      edited tiles and palettes back (the animation data is kept).
   dbzpack texts <script file or folder> <texts.txt>   the texts of every script (.sb) into one text file (UTF-8)
   dbzpack texts-pack <texts.txt> <script folder> <out folder>
                                                       scripts whose texts you changed, written to <out folder> (same paths)
@@ -22,6 +26,8 @@ const USAGE: &str = "dbzpack - pictures and texts of the game to PNG / text and 
   dbzpack bdat-pack <tsv folder> <original bdat.bin> <new bdat.bin>
                                                       the edited tables back into the game's format
 
+  --palette N         sprites: show the sheet with palette N (0 = first; some sprites have up to 16, e.g. colour
+                      variants or one per menu icon). For pack: the palette an RGB PNG's colours are matched to.
   --arm9 <arm9.bin>   the game program from your ROM (needed for dIMP / dMAP). Found by itself in the game's data folder
                       (next to dbz.exe: data/arm9.bin; in a development tree: extracted/arm9.bin).
 
@@ -66,8 +72,16 @@ fn full_rgb(p: &imp::Pic) -> Vec<[u8; 3]> {
     (0..total).map(|i| if i >= base { to_rgb(p.pal[i - base]) } else { let g = (i * 255 / total.max(2)) as u8; [g, g, g] }).collect()
 }
 
-fn unpack_file(arm9: Option<&[u8]>, src: &Path, dst: &Path) -> Result<bool, String> {
+fn unpack_file(arm9: Option<&[u8]>, src: &Path, dst: &Path, sel: usize) -> Result<bool, String> {
     let d = fs::read(src).map_err(|e| e.to_string())?;
+    if chr::is_chr(&d) {
+        let c = chr::decode(&d)?;
+        let (w, h, px) = chr::to_sheet(&c, sel.min(c.pals.len() - 1));
+        let pal: Vec<[u8; 3]> = c.pals.iter().flat_map(|p| p.iter().map(|&w| to_rgb(w))).collect();
+        if let Some(dir) = dst.parent() { fs::create_dir_all(dir).map_err(|e| e.to_string())?; }
+        fs::write(dst, png::write_indexed(w, h, &pal, &px)).map_err(|e| e.to_string())?;
+        return Ok(true);
+    }
     if d.len() < 4 || !matches!(&d[..4], b"dIMG" | b"dIMP" | b"dMAP") { return Ok(false); }
     let p = imp::decode(arm9, &d)?;
     let pal = full_rgb(&p);
@@ -76,8 +90,68 @@ fn unpack_file(arm9: Option<&[u8]>, src: &Path, dst: &Path) -> Result<bool, Stri
     Ok(true)
 }
 
-fn pack(arm9: Option<&[u8]>, orig: &Path, pic: &Path, out: &Path) -> Result<String, String> {
+fn pack_chr(d: &[u8], img: &png::Image, sel: usize, out: &Path) -> Result<String, String> {
+    let old = chr::decode(d)?;
+    let n = old.pals.len();
+    let t = old.tiles.len();
+    let (w, h) = chr::sheet_size(t);
+    if (img.w, img.h) != (w, h) {
+        return Err(format!("the PNG is {}x{}, this sprite's sheet is {w}x{h} ({t} tiles of 8x8, {} per row): keep the size", img.w, img.h, w / 8));
+    }
+    if sel >= n { return Err(format!("--palette {sel}: this sprite has {n} palettes (0..{})", n - 1)); }
+    let mut new = chr::Chr { pals: old.pals.clone(), tiles: Vec::with_capacity(t) };
+    let px: Vec<u8> = match &img.palette {
+        Some(ppal) => {
+            if let Some(&bad) = img.px.iter().find(|&&i| i as usize >= n * 16) {
+                return Err(format!("the PNG uses colour number {bad}, this sprite has {} colours ({n} palettes of 16)", n * 16));
+            }
+            for (i, c) in ppal.iter().enumerate().take(n * 16) {
+                let w = to_555(*c);
+                if old.pals[i / 16][i % 16] & 0x7FFF != w { new.pals[i / 16][i % 16] = w; } // unchanged colours keep their stored word
+            }
+            img.px.iter().map(|&i| i & 15).collect()
+        }
+        None => {
+            // RGB(A): match to palette `sel`; new colours take colour numbers no tile uses
+            let (_, _, oldpx) = chr::to_sheet(&old, 0);
+            let mut used = [false; 16];
+            used[0] = true;
+            for tl in &old.tiles { for &v in tl.iter() { used[v as usize] = true; } }
+            let mut out = Vec::with_capacity(img.w * img.h);
+            for (k, c) in img.px.chunks(4).enumerate() {
+                if c[3] < 128 { out.push(0); continue; }
+                let w = to_555([c[0], c[1], c[2], 255]);
+                let pal = &mut new.pals[sel];
+                let o = oldpx[k] as usize;
+                // a PNG without transparency shows colour 0 in its palette colour: that colour stays transparent
+                let idx = if (pal[o] & 0x7FFF) == w { o } else if let Some(i) = (1..16).find(|&i| pal[i] & 0x7FFF == w && used[i]) { i }
+                    else if pal[0] & 0x7FFF == w { 0 } else {
+                    let free = (1..16).find(|&i| !used[i]).ok_or_else(|| format!(
+                        "the PNG has more colours than fit: palette {sel} has 15 colours (+ transparent); save it as a palette PNG"))?;
+                    pal[free] = w; used[free] = true; free
+                };
+                out.push(idx as u8);
+            }
+            out
+        }
+    };
+    for i in 0..t { new.tiles.push(chr::tile_of(w, &px, i)); }
+    let bytes = chr::encode(d, &new);
+    let back = chr::decode(&bytes)?;
+    if back.tiles != new.tiles || back.pals != new.pals || bytes.len() != d.len() { return Err("internal error: the packed sprite does not read back the same".into()); }
+    if let Some(dir) = out.parent() { fs::create_dir_all(dir).map_err(|e| e.to_string())?; }
+    fs::write(out, &bytes).map_err(|e| format!("{}: {e}", out.display()))?;
+    let tiles = new.tiles.iter().zip(&old.tiles).filter(|(a, b)| a != b).count();
+    let cols: usize = new.pals.iter().zip(&old.pals).map(|(a, b)| a.iter().zip(b).filter(|(x, y)| x != y).count()).sum();
+    Ok(format!("dCHR {t} tiles, {n} palettes: {tiles} tiles and {cols} colours changed"))
+}
+
+fn pack(arm9: Option<&[u8]>, orig: &Path, pic: &Path, out: &Path, sel: usize) -> Result<String, String> {
     let d = fs::read(orig).map_err(|e| format!("{}: {e}", orig.display()))?;
+    if chr::is_chr(&d) {
+        let img = png::read(&fs::read(pic).map_err(|e| format!("{}: {e}", pic.display()))?)?;
+        return pack_chr(&d, &img, sel, out);
+    }
     let old = imp::decode(arm9, &d)?;
     let img = png::read(&fs::read(pic).map_err(|e| format!("{}: {e}", pic.display()))?)?;
     if (img.w, img.h) != (old.w, old.h) {
@@ -327,6 +401,11 @@ fn main() {
         if i + 1 >= args.len() { die("--arm9 needs a file"); }
         arm9_path = Some(PathBuf::from(args.remove(i + 1))); args.remove(i);
     }
+    let mut sel = 0usize;
+    if let Some(i) = args.iter().position(|a| a == "--palette") {
+        if i + 1 >= args.len() { die("--palette needs a number"); }
+        sel = args.remove(i + 1).parse().unwrap_or_else(|_| die("--palette needs a number (0 = first palette)")); args.remove(i);
+    }
     if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help" | "help") { println!("{USAGE}"); return; }
     let a: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
     match a.as_slice() {
@@ -336,7 +415,7 @@ fn main() {
             let (mut n, mut fail) = (0, 0);
             if src.is_file() {
                 let dst = Path::new(out).join(src.file_name().unwrap()).with_extension(format!("{}.png", src.extension().and_then(|e| e.to_str()).unwrap_or("")));
-                match unpack_file(arm9.as_deref(), src, &dst) {
+                match unpack_file(arm9.as_deref(), src, &dst, sel) {
                     Ok(true) => n += 1,
                     Ok(false) => die(format!("{}: not a picture of the game", src.display())),
                     Err(e) => die(format!("{}: {e}", src.display())),
@@ -350,7 +429,7 @@ fn main() {
                         if p.is_dir() { stack.push(p); continue; }
                         let rel = p.strip_prefix(src).unwrap();
                         let dst = Path::new(out).join(rel).with_extension(format!("{}.png", p.extension().and_then(|e| e.to_str()).unwrap_or("")));
-                        match unpack_file(arm9.as_deref(), &p, &dst) {
+                        match unpack_file(arm9.as_deref(), &p, &dst, sel) {
                             Ok(true) => n += 1,
                             Ok(false) => {}
                             Err(e) => { eprintln!("{}: {e}", p.display()); fail += 1; }
@@ -363,7 +442,7 @@ fn main() {
         }
         ["pack", orig, pic, out] => {
             let arm9 = find_arm9(arm9_path, Path::new(orig));
-            match pack(arm9.as_deref(), Path::new(orig), Path::new(pic), Path::new(out)) {
+            match pack(arm9.as_deref(), Path::new(orig), Path::new(pic), Path::new(out), sel) {
                 Ok(msg) => println!("{out}: {msg}"),
                 Err(e) => die(e),
             }
@@ -374,6 +453,13 @@ fn main() {
         ["texts-pack", txt, src, out] => match texts_pack(Path::new(txt), Path::new(src), Path::new(out)) { Ok(m) => println!("{m}"), Err(e) => die(e) },
         ["info", f] => {
             let d = fs::read(f).unwrap_or_else(|e| die(format!("{f}: {e}")));
+            if chr::is_chr(&d) {
+                let c = chr::decode(&d).unwrap_or_else(|e| die(format!("{f}: {e}")));
+                let (w, h) = chr::sheet_size(c.tiles.len());
+                println!("{f}: dCHR sprite, {} tiles (sheet {w}x{h}), {} palettes of 16 colours, {} bytes ({} of animation data)",
+                         c.tiles.len(), c.pals.len(), d.len(), d.len() - 8 - 32 * c.pals.len() - 32 * c.tiles.len());
+                return;
+            }
             let arm9 = find_arm9(arm9_path, Path::new(f));
             match imp::decode(arm9.as_deref(), &d) {
                 Ok(p) => {
