@@ -52,7 +52,7 @@ If Windows says **"Windows protected your PC"** when you start `Install.bat`: cl
 1. Download `release-<version>.zip` from the **[latest release](https://github.com/mogelpeter/Dragon-Ball-Z-Attack-of-the-Saiyans-Enhanced/releases/latest)** the same way and extract it.
 2. Install Rust ([rustup.rs](https://rustup.rs)), a C compiler (`clang` or `gcc`) and the SDL3 development files (or set `SDL3_DIR`).
 3. In a terminal in the extracted folder: `./Install.sh "/path/to/your game.nds"`. The game ends up in `game/` (run `game/dbz`; on a Steam Deck add it as a non-Steam game).
-4. On Linux the window has no menu bar; everything is on keys (F1 controls, F2 layout, F4 cheats, F10 bug report, F5 next language, F6 check for updates, F7 Discord). The update window appears at start as on Windows. Needs `curl` and `unzip` for the update check and the updater.
+4. On Linux the window has no menu bar; everything is on keys (F1 controls, F2 layout, F4 cheats, Shift+F4 mods, F10 bug report, F5 next language, F6 check for updates, F7 Discord). The update window appears at start as on Windows. Needs `curl` and `unzip` for the update check and the updater.
 
 ### Update and uninstall
 
@@ -76,6 +76,7 @@ If Windows says **"Windows protected your PC"** when you start `Install.bat`: cl
 | F2 / F3 / F9 / F11 | Layout / window size / swap screens / fullscreen |
 | F12 | Screenshot |
 | F4 | Cheats window |
+| Shift+F4 | Mods list ([how to make a mod](docs/MODS.md)) |
 | F5 / F6 / F7 | Next language (EU) / check for updates / join the Discord (also in the Game and Help menus) |
 | F10 | Report a bug (collects screenshot, settings and a save copy and opens a filled-in GitHub issue) |
 | F1 | Controls editor (keyboard and gamepad) |

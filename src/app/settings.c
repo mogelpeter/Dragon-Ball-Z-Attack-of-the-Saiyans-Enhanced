@@ -24,7 +24,7 @@ void settings_load(const char *dir) {
     defaults();
     snprintf(ini_path, sizeof ini_path, "%s/settings.ini", dir);
     FILE *f = fopen(ini_path, "r"); if (!f) return;
-    char line[700];
+    char line[1700];
     while (fgets(line, sizeof line, f)) {
         char *t = trim(line); if (!*t || *t == '#') continue;
         char *eq = strchr(t, '='); if (!eq) continue;
@@ -50,6 +50,7 @@ void settings_load(const char *dir) {
         else if (!strcmp(k, "save_slot")) g_set.save_slot = n < 1 ? 1 : n > 5 ? 5 : n;
         else if (!strcmp(k, "language")) { static const char *const ln[6] = { "", "english", "french", "german", "italian", "spanish" }; for (int i = 1; i <= 5; i++) if (!SDL_strcasecmp(v, ln[i])) g_set.language = i; }
         else if (!strcmp(k, "update_check")) g_set.update_check = n != 0;
+        else if (!strcmp(k, "mods_off")) snprintf(g_set.mods_off, sizeof g_set.mods_off, "%s", v);
         else if (!strcmp(k, "rom")) snprintf(g_set.rom, sizeof g_set.rom, "%s", v);
     }
     fclose(f);
@@ -76,6 +77,7 @@ void settings_save(void) {
       fprintf(f, "# the game's language (European release only, the USA one is English): english, french, german, italian or spanish (Game > Language)\nlanguage = %s\n", ln[g_set.language >= 1 && g_set.language <= 5 ? g_set.language : 1]); }
     fprintf(f, "# look for a new version when the game starts (0/1)\nupdate_check = %d\n", g_set.update_check);
     fprintf(f, "# save slot 1 to 5 (Game > Save slot): each has its own save file\nsave_slot = %d\n", g_set.save_slot);
+    fprintf(f, "# mods turned off (folder names in the mods folder, separated by ;), set in Game > Mods\nmods_off = %s\n", g_set.mods_off);
     fprintf(f, "# path of your ROM; empty = the first .nds in the rom folder next to game\nrom = %s\n", g_set.rom);
     fclose(f);
 }

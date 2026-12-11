@@ -1,5 +1,6 @@
 /* Shared machine state: RAM, IPC sync/FIFO between the CPUs, interrupts, timers, DMA, scanline clock. */
 #include "machine.h"
+#include "mods.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -217,10 +218,11 @@ void card_ctrl_write(int cpu, uint32_t ctrl) {
         { static int lg = -1; if (lg < 0) lg = getenv("DBZ_CARDLOG") != NULL; if (lg) fprintf(stderr, "[card] cpu%d read %08X len %X clock %llu\n", cpu, addr, len, (unsigned long long)machine_clock); }
         if (rom_file && len) {
             uint32_t base = addr & ~0xFFFu, off = addr & 0xFFFu;
-            if (len > 0x1000) { fseek(rom_file, (long)addr, SEEK_SET); if (fread(card_buf, 1, len, rom_file) != len) {} }
+            if (len > 0x1000) { fseek(rom_file, (long)addr, SEEK_SET); if (fread(card_buf, 1, len, rom_file) != len) {} rt_mods_overlay(addr, card_buf, len); }
             else {
                 static uint8_t page[0x1000]; memset(page, 0xFF, sizeof page);
                 fseek(rom_file, (long)base, SEEK_SET); if (fread(page, 1, 0x1000, rom_file) == 0) {}
+                rt_mods_overlay(base, page, 0x1000);                         /* mods: patched file table, replaced files past the ROM's end */
                 for (uint32_t i = 0; i < len; i++) card_buf[i] = page[(off + i) & 0xFFF];
             }
         }

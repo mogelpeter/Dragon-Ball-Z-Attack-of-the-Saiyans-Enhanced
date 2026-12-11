@@ -30,6 +30,8 @@ const MenuItem g_menu_items[] = {
         IT(MI_SAVE_IMPORT, "&Import save file...", NULL),
         IT(MI_BACKUPS, "Save &backups...", "F8"),
         SEP,
+        IT(MI_MODS, "&Mods...", "Shift+F4"),
+        SEP,
         IT(MI_SHOT, "Save &screenshot", "F12"),
         IT(MI_OPEN_GAME, "Open the game &folder (saves, screenshots)", NULL),
         SEP,
