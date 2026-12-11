@@ -95,6 +95,34 @@ The file has a `[script]` line for every script and a line `number = text` for e
   Japanese developer notes in the scripts are left out of the file.
 - A text may be longer than the original: the string table then moves to the end of the script (nothing else in it changes).
 
+## Battle data and battle / menu texts: dbzpack bdat
+
+`btl/bdat/<language>/bdat.bin` is the game's battle database: 35 tables of enemies (`enemy_param`, `boss_param`: level, HP, KI,
+strength ..., zeni, EXP, AP, items, attacks, resistances), the fighters (`player_param`: start values and level-up gains), items and
+equipment (`Use_Item`, `Btl_Acc`, `Pt_Eqp`, `Key_Item`: prices, effects), skills and passives per fighter (`skill_goku`,
+`passive_goku`, ...), combos, and the texts of battles and menus: names of characters and enemies (`character_name`), item names and
+help (`use_item_mes`, ...), battle messages (`btl_mes_SYS`, `btl_mes_ITM`, `btl_mes_BLAST`), tutorials, quest log, place names, shop
+talk (`cf_mes_*`). `dbzpack bdat` writes one tab-separated file per table (`.tsv`, UTF-8: opens in any spreadsheet or text editor),
+`bdat-pack` writes the new `bdat.bin` into your mod:
+
+```
+dbzpack bdat data/data/btl/bdat/EN/bdat.bin battle-EN
+   (edit battle-EN/enemy_param.tsv, battle-EN/character_name.tsv, ...)
+dbzpack bdat-pack battle-EN data/data/btl/bdat/EN/bdat.bin mods/my-mod/data/btl/bdat/EN/bdat.bin
+```
+
+- The first line of a table names its columns, the first column is the row number. Change values, keep the row numbers. Only the
+  tables (`.tsv` files) in the folder are read, and in them only the columns given: delete files and columns you do not change.
+- **Numbers** must fit their column (e.g. `lv` 0..255, `hp` up to 4294967295, signed columns such as resistances -128..127); a value
+  outside is refused with the line and column. **Texts** use the same tags and letters as the script texts (above); `\\` is a
+  backslash (the game's own colour codes look like `\\1P3`), `\xNN` a raw byte. Names point into text tables by number
+  (`name_id`, `help_id`: rows of `character_name`, `use_item_mes`, ...).
+- **New rows** go right after the last one (row number = number of rows) and start as a copy of the last row. The game only uses a
+  new row when something refers to it (for example a new text row named by a changed `name_id`).
+- The whole file must stay within 128 KiB (the game's buffer for it; the English file is 101 KiB): `bdat-pack` refuses a bigger one.
+- Spreadsheets: save as *Text (tab-separated)*; UTF-8 or Windows-1252 both work, quoted cells (`"..."`) are read.
+- Each language has its own `bdat.bin` (`EN`, `FR`, `GR`, `IT`, `SP`, the USA release `US`): change the one of the language you play.
+
 ## Rules
 
 - **Load order:** lower `priority` first, then by folder name. When two mods change the same file, the later one wins; the list marks the
@@ -119,5 +147,5 @@ ROM as before.
 - **New files** (a file the game does not have): the game finds its files by number from its own code and data, so a new file is only
   useful together with changed game code. Planned with new characters.
 - **New characters, new battles, new maps:** need changed game data tables and code hooks; planned on the roadmap (step 15).
-- **Other formats** (models, maps' extra data, battle data and its texts in `bdat.bin`, menus, sounds) have no unpack tool yet: replace them as whole files.
+- **Other formats** (models / sprites `dCHR`, maps' extra data, sounds) have no unpack tool yet: replace them as whole files.
 - **Changed program code** (`arm9.bin` / `arm7.bin`): the program is recompiled to C when the game is built, so a mod cannot replace it.

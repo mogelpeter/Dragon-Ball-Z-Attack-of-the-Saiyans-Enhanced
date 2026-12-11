@@ -55,6 +55,12 @@ pub fn write(d: &[u8], t: &Table, strings: &[Vec<u8>]) -> Vec<u8> {
     o
 }
 
+/// A Windows-1252 byte as a character (the 5 unused codes stay as their Latin-1 control characters).
+pub fn cp1252_char(b: u8) -> char {
+    let c = match b { 0x80..=0x9F => CP1252[b as usize - 0x80], _ => 0 };
+    char::from_u32(if c != 0 { c as u32 } else { b as u32 }).unwrap()
+}
+
 /// One string as a line of text: Windows-1252 to Unicode; `\` and bytes that are no character become `\\` / `\xNN`.
 pub fn to_line(s: &[u8]) -> String {
     let mut o = String::new();

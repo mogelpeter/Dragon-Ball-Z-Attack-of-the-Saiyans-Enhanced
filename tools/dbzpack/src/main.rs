@@ -1,6 +1,7 @@
 //! dbzpack: turns the game's pictures (dIMG / dIMP / dMAP) into PNG files and the texts of its scripts into a text file, and the
 //! edited files back into the game's formats, for mods (docs/MODS.md). Works on files you extracted from your own ROM; it never
 //! reads or writes the ROM itself.
+mod bdat;
 mod imp;
 mod png;
 mod sbtext;
@@ -16,6 +17,10 @@ const USAGE: &str = "dbzpack - pictures and texts of the game to PNG / text and 
   dbzpack texts <script file or folder> <texts.txt>   the texts of every script (.sb) into one text file (UTF-8)
   dbzpack texts-pack <texts.txt> <script folder> <out folder>
                                                       scripts whose texts you changed, written to <out folder> (same paths)
+  dbzpack bdat <bdat.bin> <out folder>                the battle database (enemies, bosses, players, items, skills, battle and
+                                                      menu texts) as one tab-separated table per kind (.tsv, UTF-8)
+  dbzpack bdat-pack <tsv folder> <original bdat.bin> <new bdat.bin>
+                                                      the edited tables back into the game's format
 
   --arm9 <arm9.bin>   the game program from your ROM (needed for dIMP / dMAP). Found by itself in the game's data folder
                       (next to dbz.exe: data/arm9.bin; in a development tree: extracted/arm9.bin).
@@ -205,6 +210,116 @@ fn texts_pack(txt: &Path, src: &Path, out: &Path) -> Result<String, String> {
     Ok(format!("{ns} changed texts in {nf} scripts written to {}", out.display()))
 }
 
+/// One string as a table cell: like a text line, but a leading quote is written as \x22 (spreadsheets read "..." as quoted).
+fn cell_of(s: &[u8]) -> String {
+    let l = sbtext::to_line(s);
+    match l.strip_prefix('"') { Some(r) => format!("\\x22{r}"), None => l }
+}
+
+fn bdat_export(src: &Path, out: &Path) -> Result<String, String> {
+    let d = fs::read(src).map_err(|e| format!("{}: {e}", src.display()))?;
+    let tables = bdat::read(&d).map_err(|e| format!("{}: {e}", src.display()))?;
+    fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let mut rows = 0;
+    for t in &tables {
+        let cols: Vec<&bdat::Field> = t.fields.iter().filter(|f| f.kind != bdat::Kind::None).collect();
+        let mut o = String::from("row");
+        for f in &cols { o.push('\t'); o.push_str(&f.name); }
+        o.push('\n');
+        for (r, row) in t.rows.iter().enumerate() {
+            o.push_str(&r.to_string());
+            for v in row {
+                o.push('\t');
+                match v { bdat::Value::Int(n) => o.push_str(&n.to_string()), bdat::Value::Str(s) => o.push_str(&cell_of(s)) }
+            }
+            o.push('\n');
+        }
+        rows += t.rows.len();
+        let p = out.join(format!("{}.tsv", t.name));
+        fs::write(&p, o).map_err(|e| format!("{}: {e}", p.display()))?;
+    }
+    Ok(format!("{} tables ({rows} rows) written to {}", tables.len(), out.display()))
+}
+
+/// A table file as text: UTF-8 (with or without BOM), else Windows-1252 (as some spreadsheets save "text" files).
+fn read_text(p: &Path) -> Result<String, String> {
+    let b = fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    match String::from_utf8(b) {
+        Ok(s) => Ok(s.strip_prefix('\u{FEFF}').map(String::from).unwrap_or(s)),
+        Err(e) => Ok(e.into_bytes().iter().map(|&c| sbtext::cp1252_char(c)).collect()),
+    }
+}
+
+fn bdat_pack(dir: &Path, orig: &Path, out: &Path) -> Result<String, String> {
+    let d = fs::read(orig).map_err(|e| format!("{}: {e}", orig.display()))?;
+    let mut tables = bdat::read(&d).map_err(|e| format!("{}: {e}", orig.display()))?;
+    let (mut nt, mut cells, mut added) = (0, 0, 0);
+    let mut files: Vec<PathBuf> = fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?.flatten().map(|e| e.path())
+        .filter(|p| p.extension().map_or(false, |x| x.eq_ignore_ascii_case("tsv"))).collect();
+    files.sort();
+    if files.is_empty() { return Err(format!("{}: no table files (.tsv) found", dir.display())); }
+    for p in &files {
+        let stem = p.file_stem().unwrap().to_string_lossy().into_owned();
+        let fname = p.file_name().unwrap().to_string_lossy().into_owned();
+        let t = tables.iter_mut().find(|t| t.name == stem)
+            .ok_or(format!("{fname}: the game has no table \"{stem}\" (the file name must be the table's name)"))?;
+        let cols: Vec<(String, bdat::Kind)> = t.fields.iter().filter(|f| f.kind != bdat::Kind::None).map(|f| (f.name.clone(), f.kind)).collect();
+        let text = read_text(p)?;
+        let mut lines = text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty());
+        let (_, head) = lines.next().ok_or(format!("{fname}: the file is empty"))?;
+        let head: Vec<&str> = head.trim_end_matches('\r').split('\t').map(|h| h.trim()).collect();
+        if head.first() != Some(&"row") { return Err(format!("{fname}: the first line must be the column names, starting with \"row\"")); }
+        let mut map = Vec::new(); // column of the file -> field index
+        for h in head.iter().skip(1) {
+            if h.is_empty() { map.push(None); continue; }
+            let i = cols.iter().position(|(n, _)| n == h).ok_or(format!("{fname}: the table has no column \"{h}\""))?;
+            if map.contains(&Some(i)) { return Err(format!("{fname}: the column \"{h}\" is there twice")); }
+            map.push(Some(i));
+        }
+        let before = t.rows.len();
+        let mut changed = 0;
+        for (ln, line) in lines {
+            let ln = ln + 1;
+            let cells_in: Vec<&str> = line.trim_end_matches('\r').split('\t').collect();
+            let r: usize = cells_in[0].trim().parse().map_err(|_| format!("{fname} line {ln}: \"{}\" is not a row number", cells_in[0].trim()))?;
+            if r > t.rows.len() { return Err(format!("{fname} line {ln}: row {r} leaves a gap (the table has {} rows; new rows go right after the last)", t.rows.len())); }
+            if r == t.rows.len() { let last = t.rows.last().cloned().ok_or(format!("{fname}: the table has no rows to copy"))?; t.rows.push(last); }
+            for (c, cell) in cells_in.iter().enumerate().skip(1) {
+                let Some(Some(i)) = map.get(c - 1) else {
+                    if cell.trim().is_empty() { continue; }
+                    return Err(format!("{fname} line {ln}: more cells than column names"));
+                };
+                let (name, kind) = &cols[*i];
+                let mut cell = *cell;
+                let unq;
+                if cell.len() >= 2 && cell.starts_with('"') && cell.ends_with('"') { unq = cell[1..cell.len() - 1].replace("\"\"", "\""); cell = &unq; }
+                let v = if *kind == bdat::Kind::Str {
+                    bdat::Value::Str(sbtext::from_line(cell).map_err(|e| format!("{fname} line {ln}, {name}: {e}"))?)
+                } else {
+                    let n: i64 = cell.trim().parse().map_err(|_| format!("{fname} line {ln}, {name}: \"{}\" is not a whole number", cell.trim()))?;
+                    let (lo, hi) = kind.range();
+                    if n < lo || n > hi { return Err(format!("{fname} line {ln}, {name}: {n} is outside {lo}..{hi}")); }
+                    bdat::Value::Int(n)
+                };
+                if t.rows[r][*i] != v { t.rows[r][*i] = v; changed += 1; }
+            }
+        }
+        if changed > 0 || t.rows.len() != before { nt += 1; }
+        cells += changed; added += t.rows.len() - before;
+    }
+    let new = bdat::write(&tables)?;
+    if new.len() > bdat::MAX_SIZE {
+        return Err(format!("the new file is {} bytes, the game has room for {} (shorten texts or remove added rows)", new.len(), bdat::MAX_SIZE));
+    }
+    // check: the new file reads back to the same tables
+    let back = bdat::read(&new).map_err(|e| format!("internal error: {e}"))?;
+    if back.len() != tables.len() || back.iter().zip(&tables).any(|(a, b)| a.rows != b.rows) { return Err("internal error: the new file does not read back the same".into()); }
+    if let Some(p) = out.parent() { if !p.as_os_str().is_empty() { fs::create_dir_all(p).map_err(|e| e.to_string())?; } }
+    fs::write(out, &new).map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok(format!("{cells} changed values{} in {nt} tables, {} -> {} bytes, written to {}",
+               if added > 0 { format!(" and {added} new rows") } else { String::new() }, d.len(), new.len(), out.display()))
+}
+
 fn main() {
     let mut args: Vec<String> = env::args().skip(1).collect();
     let mut arm9_path = None;
@@ -254,6 +369,8 @@ fn main() {
             }
         }
         ["texts", src, out] => match texts_export(Path::new(src), Path::new(out)) { Ok(m) => println!("{m}"), Err(e) => die(e) },
+        ["bdat", src, out] => match bdat_export(Path::new(src), Path::new(out)) { Ok(m) => println!("{m}"), Err(e) => die(e) },
+        ["bdat-pack", dir, orig, out] => match bdat_pack(Path::new(dir), Path::new(orig), Path::new(out)) { Ok(m) => println!("{m}"), Err(e) => die(e) },
         ["texts-pack", txt, src, out] => match texts_pack(Path::new(txt), Path::new(src), Path::new(out)) { Ok(m) => println!("{m}"), Err(e) => die(e) },
         ["info", f] => {
             let d = fs::read(f).unwrap_or_else(|e| die(format!("{f}: {e}")));

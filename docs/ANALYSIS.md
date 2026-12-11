@@ -24,7 +24,7 @@ The game uses a custom engine (Dimps-style). Formats are mostly proprietary with
 | `.bst` | 57 | `dBST` bust-up portraits |
 | `.a` | 7 | icon archives (offset table, 64 KiB) |
 | `.zea` | 1 | `azEF` effect pack (`etc/pe.zea`, 4.6 MB) |
-| `bdat.bin` | per language | count 0x23 + offset table (battle/text data), EN/FR |
+| `bdat.bin` | per language | battle database: 35 `BDAT` tables (see below) |
 | `.fnt` | 2 | `latin0/1.fnt` font tables |
 | `.sdat` | 1 | standard Nitro SDAT (`snd/sound_data.sdat`, 10.9 MB): SYMB 0x40, INFO 0x213D, FAT 0x2180, FILE 0xB6C |
 
@@ -80,6 +80,21 @@ with tags `<p>` (box), `<n>` (line), `<k>` (key), `<c=#rrggbb>` / `<c>`, `<w=N>`
 notes / debug texts (Shift-JIS; identical in every language, recognisable by a kana lead byte 0x82 / 0x83). The game finds the table through
 the header offset only: a table moved to the end of the file (offset changed, old bytes left) works (checked in the intro).
 The intro narration is `script/EN/cf1/c00/c0001_99.sb` string 9; the house scene after it `cf1/c00/c0001_00.sb`.
+
+## bdat.bin: the battle database
+`btl/bdat/<lang>/bdat.bin` (EN FR GR IT SP US JP; loaded whole by `0x02013054` / `0x02019EC8` to the fixed buffer `0x02200000` and used
+in place; the next fixed buffer is `0x02220000`, so 128 KiB at most; the largest original, JP, is 120404 bytes). File: `u32 count` (35),
+`u32 file size`, `u32 offset[count]`, tables padded to 16 bytes. Table: `BDAT`, u16 0, u16 +6 start of the names, +8 record size, +10
+start of the records, +12 record count, +14 hash table (field names), +16 hash buckets (64); field descriptors from +0x20 up to the
+names, 4 bytes each: u8 1, u8 type, u16 offset in the record. Names: the table's name (0-terminated), then per field `u16 descriptor
+offset, u16 hash link, name` (0-terminated, padded to an even offset). Types: 0 none (a name the code looks up, e.g. `name` / `help`
+next to `name_id` / `help_id`), 1 u8, 2 u16, 3 u32, 4 s8, 5 s16, 6 s32, 7 string (u16 offset from the table's start into a pool of
+0-terminated strings after the records). Records are packed (fields unaligned). The code finds a table by name (`0x0202A7F8`, strcmp
+over the list) and checks the row number against the count at +12. Rebuilding records + pool (strings in row / field order) gives
+every original file byte-equal; `dbzpack bdat` / `bdat-pack` use that. Tables: `enemy_param` (173), `boss_param` (55), `Use_Item`,
+`Btl_Acc`, `Pt_Eqp`, `Key_Item`, `player_param` (8), `skill_combo`, `skill_<fighter>` / `passive_<fighter>` (goku gohan pikkoro
+kuririn tenshin yamcha), text tables `btl_mes_SYS/ITM/BLAST/TUT`, `cf_mes_TUT/MENU/QUEST/LOC/SHOP/COMBO`, `character_name` (237),
+`use_item_mes`, `btl_acc_mes`, `pt_eqp_mes`, `key_item_mes`. Enemy names: `name_id` -> row of `character_name` (Bandit King = 37).
 
 ## dCHR format (partially decoded)
 `dCHR`, +4 = version (2), +5 = palette count n, +6 u16 = tile count t. Then n x 16-colour RGB555 palettes (32 B each) at +8, then t 8x8 4bpp tiles (32 B each, low nibble = left pixel), then an animation tail: `u32 count`, `u16 offsets[count]`, then per-animation byte streams (frame/part lists with small signed x/y offsets, tile index, attribute flags – exact layout not decoded; needs the sprite renderer code). Verified: all 470 files satisfy 8 + 32n + 32t <= size; a tile sheet of an enemy rendered correctly.
