@@ -71,7 +71,10 @@ static void draw_text_bg(Px *line, int y, int eng, int n, uint16_t cnt, uint32_t
         { static int dn = -2, dy = -1; if (dn == -2) { const char *e = getenv("DBZ_TILEDBG"); if (e) sscanf(e, "%d,%d", &dn, &dy); else dn = -1; } if (dn == n && !eng && y == dy && (x & 7) == 0) fprintf(stderr, "[tile] bg%d x%d y%d entry %04X tile %d data @%05X map @%05X\n", n, x, y, e, tile, (unsigned)(ta - (vbase - 0x06000000u)), (unsigned)(sbase + 2 * (ty * 32 + tx))); }
         if (rt_hd_text && n == 1 && !bpp8 && idx) {                              /* HD text: is this a letter the game's glyph routine drew? */
             uint32_t ni, addr = vbase + (uint32_t)((ta - (vbase - 0x06000000u)) + fy * 4 + fx / 2); int raw = idx & 15, c = rt_text_vram_pixel(addr, fx & 1, &ni);
-            if (c >= 0) { text_canvas[eng] = c; if (skip_text && rt_text_tagged(c, ni, raw)) continue; }
+            if (c >= 0) { text_canvas[eng] = c;
+                if (skip_text && rt_text_tagged(c, ni, raw)) {         /* the letter is drawn again at hi-res: here the canvas shows what was there before it (its background), */
+                    int u = rt_text_under(c, ni); if (!u) continue;     /* not a hole: a layer below can hold a copy of the same text (the licence screen) that would show through */
+                    idx = u + palnum * 16; } }
         }
         if (!idx) continue;
         if (!line[x].set || prio <= line[x].prio) put(&line[x], rgb(bg_color(eng, dispcnt, n, cnt, palnum, idx, bpp8)), prio, n);

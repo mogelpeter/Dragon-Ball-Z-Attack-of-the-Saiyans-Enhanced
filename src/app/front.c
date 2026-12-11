@@ -27,7 +27,7 @@ static SDL_Gamepad *pad;
 static SDL_Texture *texhi[2]; static int texhi_w[2], texhi_h[2];                  /* Enhanced: the hi-res 3D screen */
 static int ch_open, ch_sel, ch_top; static int ch_vis[CHEATS_MAX + 1], ch_nvis; static int ch_codes;
 static char ch_ini[800];
-static int ed_open, ed_row, ed_col, ed_wait, ed_top;         /* Controls editor: open, selected row, column (0 key / 1 pad), waiting for a press */
+static int ed_open, ed_row, ed_col, ed_wait, ed_top, ed_all, ed_flash = -1; static char ed_msg[200];   /* Controls editor: row, column (0 key / 1 pad), waiting for a press, "set all" walk, last changed row, message */
 static int bk_open, bk_sel, bk_top, bk_n, bk_valid[40]; static char bk_name[40][260];   /* Save backups list */
 /* a question inside the window (no pop-up): kind says what the answer does, arg which item */
 enum { DL_NONE, DL_RISKY, DL_RESTORE, DL_REFUSED, DL_INFO };
@@ -532,45 +532,104 @@ static uint16_t poll_keys(uint16_t *ext) {
 }
 
 /* ------------------------------------------------------------ controls editor ---- */
-static void ed_apply(int pad_button, SDL_Scancode sc) {
-    if (ed_col == 0) k_scancode[ed_row] = sc; else k_pad[ed_row] = pad_button;
-    ed_wait = 0; controls_save();
+/* What the DS buttons do in this game (shown next to the name) */
+static const char *const ed_sub[K_COUNT] = { "confirm, attack", "back, cancel", "", "menu", "", "", "", "", "", "", "", "" };
+static const char *const ed_label[K_COUNT] = { "A", "B", "Select", "Start", "D-pad Right", "D-pad Left", "D-pad Up", "D-pad Down", "R", "L", "X", "Y" };
+static const char *key_name(int sc) {                                  /* the key's name on this keyboard's layout (a German keyboard's Z, not the US Y) */
+    const char *n = SDL_GetKeyName(SDL_GetKeyFromScancode((SDL_Scancode)sc, SDL_KMOD_NONE, false));
+    return n && *n ? n : SDL_GetScancodeName((SDL_Scancode)sc);
+}
+static const char *pad_name(int b) {                                   /* readable gamepad button names (Xbox labels, as SDL uses them) */
+    switch (b) {
+    case SDL_GAMEPAD_BUTTON_SOUTH: return "A (bottom)"; case SDL_GAMEPAD_BUTTON_EAST: return "B (right)";
+    case SDL_GAMEPAD_BUTTON_WEST: return "X (left)"; case SDL_GAMEPAD_BUTTON_NORTH: return "Y (top)";
+    case SDL_GAMEPAD_BUTTON_BACK: return "Back / Select"; case SDL_GAMEPAD_BUTTON_START: return "Start"; case SDL_GAMEPAD_BUTTON_GUIDE: return "Guide";
+    case SDL_GAMEPAD_BUTTON_LEFT_STICK: return "Left stick press"; case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return "Right stick press";
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return "Left shoulder (LB)"; case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return "Right shoulder (RB)";
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: return "D-pad Up"; case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return "D-pad Down";
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return "D-pad Left"; case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return "D-pad Right";
+    case SDL_GAMEPAD_BUTTON_MISC1: return "Share / Capture"; case SDL_GAMEPAD_BUTTON_TOUCHPAD: return "Touchpad";
+    default: { const char *n = SDL_GetGamepadStringForButton((SDL_GamepadButton)b); return n ? n : "?"; }
+    }
+}
+/* keys the window itself uses: they cannot be a DS button too */
+static const char *ed_reserved(SDL_Scancode sc) {
+    switch (sc) {
+    case SDL_SCANCODE_ESCAPE: return "Esc (it closes windows / cancels)";
+    case SDL_SCANCODE_TAB: return "Tab (fast forward)";
+    case SDL_SCANCODE_P: return "P (pause)";
+    case SDL_SCANCODE_M: return "M (mute)";
+    default: if (sc >= SDL_SCANCODE_F1 && sc <= SDL_SCANCODE_F12) return "the F keys (the window's shortcuts)"; return NULL;
+    }
+}
+static void ed_set(int dev, int v) {                                   /* dev 0: keyboard scancode, 1: gamepad button. A binding another button had is swapped. */
+    int r = ed_row, *tab = dev ? k_pad : k_scancode, old = tab[r];
+    ed_msg[0] = 0;
+    for (int i = 0; i < K_COUNT; i++) if (i != r && tab[i] == v) {
+        tab[i] = old;
+        snprintf(ed_msg, sizeof ed_msg, "%s was on %s: the two were swapped (%s is now %s).", dev ? pad_name(v) : key_name(v), ed_label[i], ed_label[i],
+                 old < 0 ? "-" : dev ? pad_name(old) : key_name(old));
+    }
+    tab[r] = v; ed_col = dev; ed_wait = 0; ed_flash = r; controls_save();
+    if (ed_all) { if (r + 1 < K_COUNT) { ed_row = r + 1; ed_wait = 1; } else { ed_all = 0; if (!ed_msg[0]) snprintf(ed_msg, sizeof ed_msg, "All buttons are set."); } }
 }
 static void ed_key(SDL_Scancode sc) {
-    if (ed_wait) { if (sc == SDL_SCANCODE_ESCAPE) ed_wait = 0; else if (ed_col == 0) ed_apply(0, sc); return; }
+    if (ed_wait) {                                                       /* waiting: the key pressed becomes the keyboard key of this row */
+        if (sc == SDL_SCANCODE_ESCAPE) { ed_wait = 0; ed_all = 0; snprintf(ed_msg, sizeof ed_msg, "Cancelled."); return; }
+        const char *why = ed_reserved(sc);
+        if (why) { snprintf(ed_msg, sizeof ed_msg, "That key is taken by the window: %s. Press another one.", why); return; }
+        ed_set(0, sc); return;
+    }
+    ed_msg[0] = 0;
     switch (sc) {
     case SDL_SCANCODE_UP: ed_row = (ed_row + K_COUNT - 1) % K_COUNT; break;
     case SDL_SCANCODE_DOWN: ed_row = (ed_row + 1) % K_COUNT; break;
     case SDL_SCANCODE_LEFT: case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_TAB: ed_col = !ed_col; break;
-    case SDL_SCANCODE_RETURN: case SDL_SCANCODE_SPACE: ed_wait = 1; break;
-    case SDL_SCANCODE_DELETE: case SDL_SCANCODE_BACKSPACE: if (ed_col) { k_pad[ed_row] = -1; controls_save(); } break;
-    case SDL_SCANCODE_R: controls_reset(ed_row); controls_save(); break;
-    case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_F1: ed_open = 0; controls_save(); break;
+    case SDL_SCANCODE_RETURN: case SDL_SCANCODE_SPACE: case SDL_SCANCODE_KP_ENTER: ed_wait = 1; break;
+    case SDL_SCANCODE_DELETE: case SDL_SCANCODE_BACKSPACE:
+        if (ed_col) { k_pad[ed_row] = -1; ed_flash = ed_row; controls_save(); }
+        else snprintf(ed_msg, sizeof ed_msg, "Every DS button needs a key; a gamepad button can be cleared.");
+        break;
+    case SDL_SCANCODE_A: ed_all = 1; ed_row = 0; ed_wait = 1; snprintf(ed_msg, sizeof ed_msg, "Setting all buttons from the top: press the key or gamepad button for each one (Esc stops)."); break;
+    case SDL_SCANCODE_R: controls_reset(ed_row); ed_flash = ed_row; controls_save(); break;
+    case SDL_SCANCODE_D: for (int i = 0; i < K_COUNT; i++) controls_reset(i); controls_save(); ed_flash = -1; snprintf(ed_msg, sizeof ed_msg, "Every button is back to its default."); break;
+    case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_F1: ed_open = 0; ed_all = 0; controls_save(); break;
     default: break;
     }
 }
 static void ed_pad(int b) {
-    if (ed_wait) { if (ed_col == 1) ed_apply(b, SDL_SCANCODE_UNKNOWN); return; }
+    if (ed_wait) {                                                       /* waiting: the gamepad button pressed becomes this row's pad button */
+        if (b == SDL_GAMEPAD_BUTTON_GUIDE) { ed_wait = 0; ed_all = 0; return; }
+        ed_set(1, b); return;
+    }
     switch (b) {
     case SDL_GAMEPAD_BUTTON_DPAD_UP: ed_key(SDL_SCANCODE_UP); break;
     case SDL_GAMEPAD_BUTTON_DPAD_DOWN: ed_key(SDL_SCANCODE_DOWN); break;
     case SDL_GAMEPAD_BUTTON_DPAD_LEFT: case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: ed_key(SDL_SCANCODE_TAB); break;
-    case SDL_GAMEPAD_BUTTON_SOUTH: ed_key(SDL_SCANCODE_RETURN); break;
-    case SDL_GAMEPAD_BUTTON_EAST: ed_key(SDL_SCANCODE_ESCAPE); break;
+    case SDL_GAMEPAD_BUTTON_SOUTH: ed_col = 1; ed_key(SDL_SCANCODE_RETURN); break;
+    case SDL_GAMEPAD_BUTTON_WEST: ed_key(SDL_SCANCODE_R); break;
+    case SDL_GAMEPAD_BUTTON_NORTH: ed_key(SDL_SCANCODE_DELETE); break;
+    case SDL_GAMEPAD_BUTTON_EAST: case SDL_GAMEPAD_BUTTON_START: ed_key(SDL_SCANCODE_ESCAPE); break;
     default: break;
     }
 }
 static void ed_draw(void) {
-    static UiRow rows[K_COUNT]; static char rt[K_COUNT][96];
+    static char cell[K_COUNT][2][64]; static const char *cp[K_COUNT][2];
     for (int i = 0; i < K_COUNT; i++) {
-        const char *kn = SDL_GetScancodeName((SDL_Scancode)k_scancode[i]), *pn = k_pad[i] < 0 ? "-" : SDL_GetGamepadStringForButton((SDL_GamepadButton)k_pad[i]);
-        if (i == ed_row && ed_wait) { if (ed_col == 0) kn = "press a key..."; else pn = "press a button..."; }
-        if (i == ed_row) snprintf(rt[i], sizeof rt[0], ed_col == 0 ? "[ %s ]     pad: %s" : "key: %s     [ %s ]", kn && *kn ? kn : "-", pn ? pn : "-");
-        else snprintf(rt[i], sizeof rt[0], "key: %s     pad: %s", kn && *kn ? kn : "-", pn ? pn : "-");
-        rows[i] = (UiRow){ k_names[i], rt[i], 0, -1, 0, 0, i == ed_row && ed_wait, 0 };
+        const char *kn = key_name(k_scancode[i]), *pn = k_pad[i] < 0 ? NULL : SDL_GetGamepadStringForButton((SDL_GamepadButton)k_pad[i]);
+        snprintf(cell[i][0], sizeof cell[0][0], "%s", kn && *kn ? kn : "-");
+        snprintf(cell[i][1], sizeof cell[0][1], "%s", pn ? pad_name(k_pad[i]) : "-");
+        cp[i][0] = cell[i][0]; cp[i][1] = cell[i][1];
     }
-    ui_list("Controls", NULL, rows, K_COUNT, ed_row, &ed_top, ed_wait ? "Press the new key or gamepad button now (Esc cancels)." : NULL,
-            "Enter / A: change    Left / Right: key or pad    R: default    Del: clear pad    Esc / B: close");
+    static const char *const heads[3] = { "DS button", "Keyboard", "Gamepad" };
+    static char dup[300]; dup[0] = 0;                                    /* two DS buttons on one key / pad button: say so */
+    for (int i = 0; i < K_COUNT && !dup[0]; i++) for (int j = i + 1; j < K_COUNT && !dup[0]; j++) {
+        if (k_scancode[i] == k_scancode[j]) snprintf(dup, sizeof dup, "%s and %s are both on the key %s: choose another key for one of them.", ed_label[i], ed_label[j], cell[i][0]);
+        else if (k_pad[i] >= 0 && k_pad[i] == k_pad[j]) snprintf(dup, sizeof dup, "%s and %s are both on the gamepad button %s: choose another one for one of them.", ed_label[i], ed_label[j], cell[i][1]);
+    }
+    const char *note = ed_msg[0] ? ed_msg : ed_wait ? "Press a key for the keyboard or a gamepad button for the gamepad (Esc cancels)." : dup[0] ? dup : NULL;
+    ui_table("Controls", heads, ed_label, ed_sub, (const char *const (*)[2])cp, K_COUNT, ed_row, ed_col, ed_wait, ed_flash, &ed_top, note,
+             "Enter: change   A: set all   R / D: default   Del: clear   Esc: close");
 }
 
 int main(int argc, char **argv) {
@@ -686,7 +745,7 @@ int main(int argc, char **argv) {
                     else { int r = ui_row_at(wx, wy);
                         if (r >= 0 && ch_open && r < ch_nvis) { if (click) { ch_sel = r; ch_choose(ch_vis[r]); } }
                         else if (r >= 0 && bk_open && r < bk_n) { if (click) { bk_sel = r; bk_key(SDL_SCANCODE_RETURN); } }
-                        else if (r >= 0 && ed_open && r < K_COUNT && !ed_wait) { if (click) { ed_row = r; ed_key(SDL_SCANCODE_RETURN); } }
+                        else if (ed_open && !ed_wait) { int er, ec; if (ui_cell_at(wx, wy, &er, &ec) && er < K_COUNT) { ed_row = er; if (ec >= 0) ed_col = ec; if (click && ec >= 0) { ed_msg[0] = 0; ed_wait = 1; } } else if (click && !ui_inside(wx, wy)) ed_key(SDL_SCANCODE_ESCAPE); }
                         else if (click && !ui_inside(wx, wy)) { if (ch_open) handle(MI_CHEATS); else if (bk_open) bk_open = 0; else if (ed_open && !ed_wait) ed_key(SDL_SCANCODE_ESCAPE); } }
                     mouse = 0; break;
                 }

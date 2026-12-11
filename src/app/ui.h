@@ -20,8 +20,13 @@ void ui_init(SDL_Renderer *ren, SDL_Window *win);
 void ui_list(const char *title, const char *info, const UiRow *rows, int n, int sel, int *top, const char *note, const char *foot);
 /* A question: buttons in a row, sel = the chosen one. Over a list or alone. */
 void ui_dialog(const char *title, const char *text, const char *const *buttons, int n, int sel);
+/* A table with two value columns (the controls: DS button | keyboard | gamepad). cells: n rows x 2 texts. sel_col: the chosen cell's column;
+   wait: the chosen cell waits for a press (drawn in yellow); flash: a row that was just changed (-1 none). */
+void ui_table(const char *title, const char *const heads[3], const char *const *labels, const char *const *subs, const char *const (*cells)[2], int n,
+              int sel_row, int sel_col, int wait, int flash, int *top, const char *note, const char *foot);
 void ui_present(void);
 /* Mouse (window coordinates as in SDL events): the row or button under it in the last drawn panel, or -1. */
 int ui_row_at(float x, float y);
 int ui_button_at(float x, float y);
-int ui_inside(float x, float y);                  /* over the panel at all */
+int ui_inside(float x, float y);
+int ui_cell_at(float x, float y, int *row, int *col);   /* table: 1 = over a value cell (row, col 0 / 1); col -1 = over the row's name */                  /* over the panel at all */

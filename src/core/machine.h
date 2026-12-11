@@ -106,6 +106,7 @@ extern int rt_language;                   /* firmware language the game reads at
 void rt_text_note_dma(uint32_t src, uint32_t dst, uint32_t len);
 int rt_text_vram_pixel(uint32_t vram_addr, int nib, uint32_t *ni);
 int rt_text_tagged(int canvas, uint32_t ni, int shown);
+int rt_text_under(int canvas, uint32_t ni);        /* the canvas pixel before the letter was drawn there (0 = transparent) */
 void rt_text_begin_frame(void);
 void rt_text_set_datadir(const char *dir);
 int rt_ui_text_width(float px, const char *utf8);    /* the window's panels: the system font (none: 0 / nothing drawn) */

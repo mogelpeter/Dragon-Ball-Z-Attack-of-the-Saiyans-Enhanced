@@ -12,6 +12,7 @@
 #define CANVAS_BYTES 0x6000                    /* 32 tile columns x 24 tiles x 32 bytes: a 256 x 192 canvas of 4 bit pixels, column-major */
 #define CANVAS_NIB (CANVAS_BYTES * 2)
 #define MAXC 4
+#define PASS_WINDOW_TAG 48                         /* (as PASS_WINDOW below) */
 #define NINST 8192
 
 unsigned long long rt_frame_no;                 /* set by the test harness (debug logs only) */
@@ -19,6 +20,7 @@ int rt_hd_text;                                 /* set by the front end (setting
 typedef struct { uint32_t id; uint16_t ch; int16_t x, y; uint8_t w, h; uint8_t canvas; uint16_t npix; } Inst;
 static uint32_t cbase[MAXC]; static int ncanvas;
 static uint32_t tag[MAXC][CANVAS_NIB];           /* (instance id << 4) | pixel value, 0 = none */
+static uint8_t bef[MAXC][CANVAS_NIB];            /* the canvas pixel before the letter (its background; for the passes of one letter: before the first pass) */
 static Inst inst[NINST]; static uint32_t next_id = 1;
 static struct { int active, canvas, x0, y0, w, h; uint32_t id; uint8_t before[16 * 16]; } pend;
 static struct { uint32_t src, dst, len; } dma[24]; static int ndma;
@@ -36,7 +38,10 @@ static void flush_pending(void) {
     for (int yy = 0; yy < pend.h; yy++) for (int xx = 0; xx < pend.w; xx++) {
         int x = pend.x0 + xx, y = pend.y0 + yy; if (x < 0 || y < 0 || x >= 256 || y >= 192) continue;
         uint32_t ni = nib_index(x, y); int now = canvas_nib(pend.canvas, ni);
-        if (now && now != pend.before[yy * 16 + xx]) { tag[pend.canvas][ni] = pend.id << 4 | (uint32_t)now; inst[pend.id % NINST].npix++; }
+        if (now && now != pend.before[yy * 16 + xx]) {
+            uint32_t old = tag[pend.canvas][ni] >> 4;          /* drawn over a letter drawn just before (an outline pass): keep that one's background */
+            if (!(old && pend.id - old <= PASS_WINDOW_TAG && canvas_nib(pend.canvas, ni) != 0 && pend.before[yy * 16 + xx] == (tag[pend.canvas][ni] & 15))) bef[pend.canvas][ni] = pend.before[yy * 16 + xx];
+            tag[pend.canvas][ni] = pend.id << 4 | (uint32_t)now; inst[pend.id % NINST].npix++; }
     }
 }
 
@@ -84,6 +89,7 @@ static uint8_t live[NINST];                     /* per frame: the letter still h
 /* a pixel the glyph routine drew keeps its tag; it counts as a letter pixel while its own letter is alive, or - for a pixel that was only redrawn with the same value (the first
    pass of a line drawn twice, e.g. the blue name inside a battle message) and so still carries the tag of a letter that is gone - while it lies in the cell of a live letter */
 static uint8_t cover[MAXC][CANVAS_NIB];
+int rt_text_under(int c, uint32_t ni) { return bef[c][ni]; }
 int rt_text_tagged(int c, uint32_t ni, int shown) { uint32_t t = tag[c][ni]; return t && (int)(t & 15) == shown && ((live[(t >> 4) % NINST] && inst[(t >> 4) % NINST].id == (t >> 4)) || cover[c][ni]); }
 void rt_text_begin_frame(void) {
     if (!rt_hd_text) return;
