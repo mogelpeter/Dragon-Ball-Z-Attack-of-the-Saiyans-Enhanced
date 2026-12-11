@@ -65,6 +65,36 @@ out of it at fixed places).
 dbzpack needs the game program (`arm9.bin` from your ROM, in the game's `data` folder) for the packed formats and finds it by itself;
 `--arm9 <file>` names it. It never reads or writes the ROM.
 
+## Texts: dbzpack texts
+
+The dialogue, names and place names are in the game's scripts (`script/<language>/.../*.sb`: `EN`, `FR`, `GR`, `IT`, `SP`; the USA
+release has `US`). `dbzpack texts` writes all texts of a folder of scripts into one text file (UTF-8, any editor), `texts-pack` writes
+the scripts whose texts you changed into your mod:
+
+```
+dbzpack texts data/data/script/EN english.txt
+   (edit english.txt)
+dbzpack texts-pack english.txt data/data/script/EN mods/my-mod/data/script/EN
+```
+
+The file has a `[script]` line for every script and a line `number = text` for every text in it:
+
+```
+[cf1/c00/c0001_00.sb]
+9 = Launch
+10 = <p>Come on, everyone!<n>Master Roshi's waiting for you!<k><p>We're done packing the food ...<k>
+```
+
+- Change only the text after `=` and keep the number: the script names its texts by number. Lines you delete or leave alone stay as
+  they are; only scripts with a changed text are written.
+- **Tags:** `<p>` starts a new text box, `<n>` a new line, `<k>` waits for a key, `<c=#rrggbb>` ... `<c>` colours a part, `<w=45>`
+  pauses. A box holds about three lines of ~30 letters; the game does not wrap a line that is too long.
+- **Letters:** the game's character set is Windows-1252 (all of English, French, German, Italian and Spanish, plus `œ ’ “ ” … €`);
+  another letter is refused with its line number. `\\` is a backslash and `\xNN` a raw byte.
+- Some lines are names the code uses (`kuririn`, `bam01_00`, `TreasureInit_bam00()`): change only the texts you see in the game.
+  Japanese developer notes in the scripts are left out of the file.
+- A text may be longer than the original: the string table then moves to the end of the script (nothing else in it changes).
+
 ## Rules
 
 - **Load order:** lower `priority` first, then by folder name. When two mods change the same file, the later one wins; the list marks the
@@ -89,5 +119,5 @@ ROM as before.
 - **New files** (a file the game does not have): the game finds its files by number from its own code and data, so a new file is only
   useful together with changed game code. Planned with new characters.
 - **New characters, new battles, new maps:** need changed game data tables and code hooks; planned on the roadmap (step 15).
-- **Other formats** (models, maps' extra data, battle data, texts, sounds) have no unpack tool yet: replace them as whole files.
+- **Other formats** (models, maps' extra data, battle data and its texts in `bdat.bin`, menus, sounds) have no unpack tool yet: replace them as whole files.
 - **Changed program code** (`arm9.bin` / `arm7.bin`): the program is recompiled to C when the game is built, so a mod cannot replace it.

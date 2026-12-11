@@ -72,6 +72,15 @@ After the image there are trailing bytes (384 for 197 files, 1528 for 49, ...), 
 
 `python -I tools/analysis/assets.py extracted/arm9.bin extracted/data extracted/png` converts all 655 dIMG/dIMP/dMAP files to PNG (local only, `extracted/` is git-ignored).
 
+## SB scripts: header and string table
+`SB  `, u16 version 1, u16 1, then six u32 section offsets at +8 (+0x20..+0x3F zero); code starts at 0x40 (section 0). Section 2 is the
+string table in all 3599 scripts: `u32 8`, `u32 count`, `u32 offsets[count]` (relative to the end of the list), then 0-terminated strings.
+The code names strings by their number (dialogue, speaker names, place names, script / function names, scene ids). Text is Windows-1252
+with tags `<p>` (box), `<n>` (line), `<k>` (key), `<c=#rrggbb>` / `<c>`, `<w=N>`, `<d>`. 2757 strings per language are Japanese developer
+notes / debug texts (Shift-JIS; identical in every language, recognisable by a kana lead byte 0x82 / 0x83). The game finds the table through
+the header offset only: a table moved to the end of the file (offset changed, old bytes left) works (checked in the intro).
+The intro narration is `script/EN/cf1/c00/c0001_99.sb` string 9; the house scene after it `cf1/c00/c0001_00.sb`.
+
 ## dCHR format (partially decoded)
 `dCHR`, +4 = version (2), +5 = palette count n, +6 u16 = tile count t. Then n x 16-colour RGB555 palettes (32 B each) at +8, then t 8x8 4bpp tiles (32 B each, low nibble = left pixel), then an animation tail: `u32 count`, `u16 offsets[count]`, then per-animation byte streams (frame/part lists with small signed x/y offsets, tile index, attribute flags – exact layout not decoded; needs the sprite renderer code). Verified: all 470 files satisfy 8 + 32n + 32t <= size; a tile sheet of an enemy rendered correctly.
 Note for the project: because the recomp lifts the game's own ARM9 code, the original parsers keep working; asset-format work is only needed for enhancements (HD backgrounds, replacing sprites), not for basic function.
