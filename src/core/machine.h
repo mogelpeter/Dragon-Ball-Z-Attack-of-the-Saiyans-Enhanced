@@ -48,7 +48,15 @@ uint32_t ipc_fifo_recv(int cpu);
 uint32_t auxspi_read(int cpu, uint32_t off, int size);
 void auxspi_write(int cpu, uint32_t off, uint32_t v, int size);
 void rt_eeprom_init(const char *save_path);
-void rt_eeprom_flush(void);
+void rt_eeprom_flush(void);              /* saves to disk once the game has finished writing; never replaces a good save file with a broken one */
+void rt_eeprom_flush_now(void);          /* the same, also while the game is writing (on exit) */
+void rt_eeprom_frame(void);              /* once per frame (counts the frames since the game last wrote its save) */
+unsigned rt_eeprom_idle_frames(void);
+const uint8_t *rt_eeprom_image(void);    /* the 64 KiB EEPROM */
+int rt_save_block_state(const uint8_t *block);   /* one 0x800 block of the game's save: 0 empty, 1 valid, -1 broken */
+int rt_save_broken_files(const uint8_t *img);    /* bit n: save file n has copies but none of them is valid */
+int rt_save_valid_files(const uint8_t *img);     /* save files with a valid copy (0..2) */
+extern int rt_save_refused;              /* set when a flush was refused to protect the save */
 const char *rt_eeprom_export(const char *path);   /* NULL on success, otherwise an error text */
 const char *rt_eeprom_import(const char *path);   /* replaces the save (the old one becomes .bak); the game must be restarted afterwards */
 void machine_tick(void);                 /* once per scanline: VBlank/HBlank/VCount IRQs, timers */
@@ -100,6 +108,8 @@ int rt_text_vram_pixel(uint32_t vram_addr, int nib, uint32_t *ni);
 int rt_text_tagged(int canvas, uint32_t ni, int shown);
 void rt_text_begin_frame(void);
 void rt_text_set_datadir(const char *dir);
+int rt_ui_text_width(float px, const char *utf8);    /* the window's panels: the system font (none: 0 / nothing drawn) */
+int rt_ui_text(uint32_t *argb, int w, int h, int x, int y, float px, uint32_t rgb, const char *utf8);
 void rt_text_draw(int canvas, uint32_t *hr, int S, const uint32_t *with_text, const uint32_t *without_text, int hofs, int vofs);   /* ARM9 bus reads (text.c) */
 void rt_dump_state(void);
 void rt_render_screens(uint32_t *top, uint32_t *bottom);

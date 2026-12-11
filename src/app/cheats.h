@@ -10,6 +10,7 @@ typedef struct {
     int on, open;               /* code enabled / folder expanded */
     int hook, hook_shift;       /* experience (0) / AP (1) multiplier, message speed (2): runs through cheat_shift[] instead of patching code; -1 = none */
     int unsupported;            /* patches the game's program code or uses DS hardware: cannot work here (the program is recompiled, not interpreted) */
+    int risky;                  /* the code's own note warns about it (e.g. "use at your own risk"): turning it on asks first and backs the save up */
     uint32_t *words; int nwords;
 } Cheat;
 
@@ -23,5 +24,6 @@ void cheats_save(void);       /* writes cheats.ini */
 void cheats_toggle(int i);      /* flips a code (and saves cheats.ini) */
 void cheats_apply(void);        /* once per frame: runs every enabled code against main RAM */
 int cheats_active(void);
+int cheats_writing(void);       /* codes that change game data are on (not only the message speed) */
 const char *cheats_title(void);
 int cheats_language_tick(int language);   /* keeps the game's language byte in step with the setting; returns the (maybe changed) language */

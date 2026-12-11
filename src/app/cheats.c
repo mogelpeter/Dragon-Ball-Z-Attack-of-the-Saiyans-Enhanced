@@ -102,9 +102,13 @@ void cheats_toggle(int i) {
     ini_save();
 }
 int cheats_active(void) { int n = 0; for (int i = 0; i < g_ncheats; i++) n += g_cheats[i].on; return n; }
+int cheats_writing(void) { for (int i = 0; i < g_ncheats; i++) if (g_cheats[i].on && !g_cheats[i].folder && g_cheats[i].hook != 2) return 1; return 0; }
 
 /* ---- Action Replay executor: main RAM only (0x02000000 mirrored), data codes ---- */
 static int in_ram(uint32_t a) { return (a >> 24) == 2; }
+/* a pointer read by a B code must point to the game's data in main RAM; 0, program code or anything else means "not there now" (e.g. outside a battle) */
+static uint32_t data_lo = 0x02000000;
+static int ptr_ok(uint32_t a) { return a >= data_lo && a < 0x02400000 && !(a & 3); }
 static uint32_t m32(uint32_t a) { if (!in_ram(a)) return 0; a &= 0x3FFFFC; return rd_u32(ram + a); }
 static uint32_t m16(uint32_t a) { if (a == 0x04000130) return ~(uint32_t)host_keys & 0x3FF;      /* KEYINPUT: bit = 0 while pressed */
     if (!in_ram(a)) return 0; a &= 0x3FFFFE; return ram[a] | ram[a + 1] << 8; }
@@ -138,7 +142,7 @@ static void run_code(const uint32_t *w, int n) {
         case 7: case 8: case 9: case 10: {
             uint32_t v = m16(x) & ~(y >> 16), c = y & 0xFFFF; int ok = op == 7 ? c > v : op == 8 ? c < v : op == 9 ? c == v : c != v;
             if (!ok) skipping = 1; break; }
-        case 11: off = m32(x + off); break;
+        case 11: off = m32(x + off); if (!ptr_ok(off)) { skipping = 1; off = 0; } break;          /* a bad pointer: skip to the D0 / D2 (the Action Replay would write through it into random memory) */
         case 12: loop.start = i; loop.left = y; break;
         case 13:
             switch (x >> 24) {
@@ -183,11 +187,18 @@ static void classify(Cheat *c, uint32_t code_end) {
 }
 void cheats_classify_all(void) {
     uint32_t code_end = 0x02000000 + rd_u32(ram + 0x3FFE00 + 0x2C);                                              /* ARM9 program size from the ROM header */
-    for (int i = 0; i < g_ncheats; i++) if (!g_cheats[i].folder) classify(&g_cheats[i], code_end);
+    data_lo = 0x02000000 + 0x4000;                                                                                  /* (below that: the program's start) */
+    for (int i = 0; i < g_ncheats; i++) if (!g_cheats[i].folder) {
+        Cheat *c = &g_cheats[i]; classify(c, code_end);
+        const char *t[2] = { c->name, c->note };
+        for (int k = 0; k < 2; k++) if (t[k] && (ci_has(t[k], "warning") || ci_has(t[k], "own risk") || ci_has(t[k], "freeze") || ci_has(t[k], "crash") || ci_has(t[k], "glitch"))) c->risky = 1;
+    }
 }
+/* Never while the game writes its save: the codes then wait until the save is complete, so a save never holds half old, half cheated data. */
 void cheats_apply(void) {
     cheat_shift[0] = cheat_shift[1] = cheat_shift[2] = 0;
     for (int i = 0; i < g_ncheats; i++) if (g_cheats[i].on && g_cheats[i].hook >= 0) cheat_shift[g_cheats[i].hook] = g_cheats[i].hook_shift;
+    if (rt_eeprom_idle_frames() < 2) return;
     for (int i = 0; i < g_ncheats; i++) if (g_cheats[i].on && g_cheats[i].words && !g_cheats[i].unsupported && g_cheats[i].hook < 0) run_code(g_cheats[i].words, g_cheats[i].nwords);
 }
 

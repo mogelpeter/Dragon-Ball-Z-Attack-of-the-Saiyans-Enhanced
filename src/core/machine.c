@@ -1,7 +1,13 @@
 /* Shared machine state: RAM, IPC sync/FIFO between the CPUs, interrupts, timers, DMA, scanline clock. */
 #include "machine.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+__declspec(dllimport) int __stdcall MoveFileExA(const char *from, const char *to, unsigned long flags);
+#define MOVEFILE_REPLACE_EXISTING 1
+#define MOVEFILE_WRITE_THROUGH 8
+#endif
 
 uint8_t ram[0x400000];
 uint8_t swram[0x8000];
@@ -9,6 +15,13 @@ uint8_t wram7[0x10000];
 uint8_t wramcnt;
 uint8_t cheat_shift[3];                   /* cheat hooks in the lifted ARM9 code: experience and AP gain are shifted left by this much */
 uint64_t machine_clock;
+/* the experience / AP multiplier cheats (hooks in the lifted ARM9 code): the gain shifted left, saturated so a total never wraps around */
+uint32_t rt_cheat_add(uint32_t a, uint32_t b, unsigned shift) {
+    if (!shift) return a + b;
+    uint64_t r = (uint64_t)a + ((uint64_t)b << (shift & 31));
+    if (r > 0x7FFFFFFFu) r = a + b > 0x7FFFFFFFu || a > 0x7FFFFFFFu ? (uint64_t)(uint32_t)(a + b) : 0x7FFFFFFFu;
+    return (uint32_t)r;
+}
 
 static const BusFns *bus[2];
 void machine_set_bus(int cpu, const BusFns *b) { bus[cpu] = b; }
@@ -223,17 +236,90 @@ void card_ctrl_write(int cpu, uint32_t ctrl) {
 static uint8_t eeprom[EE_SIZE]; static int ee_loaded; static const char *ee_path;
 static uint16_t aux_cnt; static uint8_t aux_out;
 static int ee_step; static uint8_t ee_cmd, ee_wel; static uint32_t ee_addr; static int ee_dirty;
+static unsigned ee_idle = 1000;                /* frames since the game last wrote a byte of its save */
+static int ee_disk_broken;                     /* file slots that were already broken in the file on disk (bit per slot) */
+int rt_save_refused;                           /* a flush was refused because it would have broken a saved game (see rt_eeprom_flush) */
+
+/* The game's save (8 KiB at the start of the EEPROM): 4 blocks of 0x800 bytes, two copies (A / B) of each of the two save files. A block starts
+   with "mDBZ", +4 a write counter, +8 a checksum, +0xC the file (0, 1; 0xFF = empty), +0xD the format (3). The checksum (the game's own code at
+   0x0204E968): CRC-32 of bytes 0x10..0x7FF, XOR ((counter >> 16) + 1) * (file ? file : 2) XOR ((counter & 0xFFFF) + 1) * format. The game takes
+   the newest valid copy of each file, so a file is lost only when *both* of its copies are bad. */
+static uint32_t crc32_of(const uint8_t *p, size_t n) {
+    uint32_t c = 0xFFFFFFFF;
+    for (size_t i = 0; i < n; i++) { c ^= p[i]; for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & -(c & 1)); }
+    return ~c;
+}
+static uint32_t rd32le(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+int rt_save_block_state(const uint8_t *b) {    /* 0 empty / unused, 1 valid, -1 broken */
+    if (rd32le(b) != 0x5A42446Du) { for (int i = 0; i < 0x800; i++) if (b[i] != 0xFF && b[i] != 0) return -1; return 0; }
+    if (b[0xC] == 0xFF) return 0;
+    if (b[0xC] > 1 || b[0xD] != 3) return -1;
+    uint32_t ctr = rd32le(b + 4), file = b[0xC], fmt = b[0xD];
+    uint32_t want = crc32_of(b + 0x10, 0x7F0) ^ ((((ctr >> 16) + 1) * (file ? file : 2)) ^ (((ctr & 0xFFFF) + 1) * fmt));
+    return want == rd32le(b + 8) ? 1 : -1;
+}
+/* bit n set: save file n is broken (a copy of it exists, none of them is valid) */
+int rt_save_broken_files(const uint8_t *img) {
+    int have[2] = { 0, 0 }, good[2] = { 0, 0 }, stray = 0;
+    for (int k = 0; k < 4; k++) {
+        const uint8_t *b = img + k * 0x800; int st = rt_save_block_state(b);
+        int f = rd32le(b) == 0x5A42446Du && b[0xC] <= 1 ? b[0xC] : -1;
+        if (f >= 0) { have[f] = 1; good[f] |= st == 1; }
+        else if (st < 0) stray = 1;                                   /* a block that is neither empty nor a save: count it against both files */
+    }
+    int bad = 0;
+    for (int f = 0; f < 2; f++) if (have[f] && !good[f]) bad |= 1 << f;
+    if (stray && !(good[0] || good[1])) bad |= 3;
+    return bad;
+}
+int rt_save_valid_files(const uint8_t *img) {  /* number of save files with a valid copy */
+    int good[2] = { 0, 0 };
+    for (int k = 0; k < 4; k++) { const uint8_t *b = img + k * 0x800; if (rt_save_block_state(b) == 1) good[b[0xC]] = 1; }
+    return good[0] + good[1];
+}
+const uint8_t *rt_eeprom_image(void) { return eeprom; }
+void rt_eeprom_frame(void) { if (ee_idle < 1000000) ee_idle++; }
+unsigned rt_eeprom_idle_frames(void) { return ee_idle; }
+
+/* Writes the whole file under a temporary name and then puts it in place, so a crash or a full disk never leaves a cut-off save. */
+static int write_atomic(const char *path, const uint8_t *d, size_t n) {
+    char tmp[1100]; snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    FILE *f = fopen(tmp, "wb"); if (!f) return 0;
+    size_t w = fwrite(d, 1, n, f); int ok = w == n && fflush(f) == 0; ok &= fclose(f) == 0;
+    if (!ok) { remove(tmp); return 0; }
+#ifdef _WIN32
+    if (!MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) { remove(tmp); return 0; }
+#else
+    if (rename(tmp, path)) { remove(tmp); return 0; }
+#endif
+    return 1;
+}
 void rt_eeprom_init(const char *save_path) {
-    memset(eeprom, 0xFF, sizeof eeprom); ee_path = save_path; ee_loaded = 1;
+    memset(eeprom, 0xFF, sizeof eeprom); ee_path = save_path; ee_loaded = 1; ee_disk_broken = 0;
     if (save_path) { FILE *f = fopen(save_path, "rb"); if (f) { size_t n = fread(eeprom, 1, EE_SIZE, f); (void)n; fclose(f); } }
+    ee_disk_broken = rt_save_broken_files(eeprom);
 }
-void rt_eeprom_flush(void) {
-    if (ee_path && ee_dirty) { FILE *f = fopen(ee_path, "wb"); if (f) { fwrite(eeprom, 1, EE_SIZE, f); fclose(f); } ee_dirty = 0; }
+/* Saves the EEPROM to disk, but never a picture of it that would lose a saved game: if a save file that is fine on disk has no valid copy in
+   the new picture (a cheat or a bug wrote nonsense, or the game is caught half way through a save of both copies), the file on disk is kept,
+   the refused picture goes to <save>.refused for a bug report, and rt_save_refused is set (the window says so). The next good picture is
+   saved as usual. force: on exit (also a save that is half written is then complete or the old copy stays valid). */
+static int flush(int force) {
+    if (!ee_path || !ee_dirty) return 1;
+    if (!force && ee_idle < 30) return 0;                              /* the game is still writing: wait for the whole save */
+    int broken = rt_save_broken_files(eeprom) & ~ee_disk_broken;
+    if (broken) {
+        char r[1100]; snprintf(r, sizeof r, "%s.refused", ee_path); write_atomic(r, eeprom, EE_SIZE);
+        if (!rt_save_refused) fprintf(stderr, "[save] refused to overwrite the save: file %d would be broken (kept the one on disk, picture in %s)\n", broken & 1 ? 1 : 2, r);
+        rt_save_refused = 1; ee_dirty = 0; return 0;
+    }
+    if (!write_atomic(ee_path, eeprom, EE_SIZE)) return 0;
+    ee_disk_broken = rt_save_broken_files(eeprom); ee_dirty = 0; return 1;
 }
+void rt_eeprom_flush(void) { flush(0); }
+void rt_eeprom_flush_now(void) { flush(1); }
 /* Save export / import. A .sav is the raw 64 KiB; DeSmuME's .dsv (raw + 122 byte footer) is accepted too. Returns 0 on success, else a message. */
 const char *rt_eeprom_export(const char *path) {
-    rt_eeprom_flush(); FILE *f = fopen(path, "wb"); if (!f) return "The file cannot be written.";
-    size_t n = fwrite(eeprom, 1, EE_SIZE, f); fclose(f); return n == EE_SIZE ? NULL : "The file could not be written completely.";
+    rt_eeprom_flush_now(); return write_atomic(path, eeprom, EE_SIZE) ? NULL : "The file could not be written.";
 }
 const char *rt_eeprom_import(const char *path) {
     FILE *f = fopen(path, "rb"); if (!f) return "The file cannot be opened.";
@@ -241,11 +327,12 @@ const char *rt_eeprom_import(const char *path) {
     if (n != EE_SIZE && !(n > EE_SIZE && n <= EE_SIZE + 512)) return "This is not a save file of this game (a .sav is exactly 64 KiB).";
     int blank = 1; for (size_t i = 0; i < 4096; i++) if (buf[i] != 0xFF && buf[i] != 0) { blank = 0; break; }
     if (blank) return "The file is empty (no save data in it).";
+    if (!rt_save_valid_files(buf)) return "This file holds no valid save of this game (its checksums do not match). Your save was not changed.";
     if (ee_path) {                                                   /* keep the current save as .bak */
-        char bak[1024]; snprintf(bak, sizeof bak, "%s.bak", ee_path); rt_eeprom_flush(); FILE *a = fopen(ee_path, "rb");
-        if (a) { FILE *b = fopen(bak, "wb"); if (b) { static uint8_t cur[EE_SIZE]; size_t m = fread(cur, 1, EE_SIZE, a); fwrite(cur, 1, m, b); fclose(b); } fclose(a); }
+        char bak[1024]; snprintf(bak, sizeof bak, "%s.bak", ee_path); rt_eeprom_flush_now(); FILE *a = fopen(ee_path, "rb");
+        if (a) { static uint8_t cur[EE_SIZE]; size_t m = fread(cur, 1, EE_SIZE, a); fclose(a); if (m == EE_SIZE) write_atomic(bak, cur, m); }
     }
-    memcpy(eeprom, buf, EE_SIZE); ee_dirty = 1; rt_eeprom_flush(); return NULL;
+    memcpy(eeprom, buf, EE_SIZE); ee_dirty = 1; ee_disk_broken = 0; return write_atomic(ee_path, eeprom, EE_SIZE) ? (ee_dirty = 0, NULL) : "The save could not be written.";
 }
 static uint8_t ee_byte(uint8_t in, int last) {
     uint8_t out = 0xFF;
@@ -256,7 +343,7 @@ static uint8_t ee_byte(uint8_t in, int last) {
     else if (ee_cmd == 0x03 || ee_cmd == 0x02) {
         if (ee_step <= 2) { ee_addr = (ee_addr << 8) | in; ee_step++; out = 0xFF; }
         else if (ee_cmd == 0x03) { out = eeprom[ee_addr & (EE_SIZE - 1)]; ee_addr++; }
-        else if (ee_wel) { static int lg = -1; if (lg < 0) lg = getenv("DBZ_EELOG") != NULL; if (lg && ee_addr % 128 == 0) fprintf(stderr, "[eeprom] write page %04X clock %llu\n", ee_addr, (unsigned long long)machine_clock); uint32_t pg = ee_addr & ~0x7Fu; eeprom[ee_addr & (EE_SIZE - 1)] = in; ee_addr = pg | ((ee_addr + 1) & 0x7F); ee_dirty = 1; }
+        else if (ee_wel) { static int lg = -1; if (lg < 0) lg = getenv("DBZ_EELOG") != NULL; if (lg && ee_addr % 128 == 0) fprintf(stderr, "[eeprom] write page %04X clock %llu\n", ee_addr, (unsigned long long)machine_clock); uint32_t pg = ee_addr & ~0x7Fu; eeprom[ee_addr & (EE_SIZE - 1)] = in; ee_addr = pg | ((ee_addr + 1) & 0x7F); ee_dirty = 1; ee_idle = 0; }
     }
     if (last) { if (ee_cmd == 0x02) ee_wel = 0; ee_step = 0; }
     return out;

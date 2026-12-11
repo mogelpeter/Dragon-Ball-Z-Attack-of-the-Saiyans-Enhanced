@@ -177,7 +177,7 @@ fn main() {
                 if ad == glyph_exit && ad != 0 { body.push_str("  rt_glyph_done(c);\n"); }
                 if ad == save_lang && ad != 0 { body.push_str("  R[1] = rt_save_language(R[1]);\n"); }
                 match hook {
-                    Some(k) if l.code.contains("r = a + b;") => body.push_str(&l.code.replace("r = a + b;", &format!("r = a + (b << cheat_shift[{k}]);"))),
+                    Some(k) if l.code.contains("r = a + b;") => body.push_str(&l.code.replace("r = a + b;", &format!("r = rt_cheat_add(a, b, cheat_shift[{k}]);"))),
                     _ => body.push_str(&l.code),
                 }
                 if ad == msg_delay && ad != 0 { body.push_str("  R[0] = rt_msg_delay(R[0]);\n"); }

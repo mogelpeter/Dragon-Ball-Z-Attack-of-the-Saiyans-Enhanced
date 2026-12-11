@@ -20,6 +20,6 @@ $CC $OPT -c -I"$R/src/core" -I"$R/$BUILD/gen" src/core/arm9.c -o "$BUILD/obj9/ar
 for f in "$BUILD"/gen7/*.c; do echo "$f"; done | xargs -P "$JOBS" -I{} sh -c "$CC $OPT -DCPU7 -c -I$R/src/core -I$R/$BUILD/gen7 {} -o $R/$BUILD/obj7/\$(basename {} .c).o"
 $CC $OPT -DCPU7 -c -I"$R/src/core" -I"$R/$BUILD/gen7" src/core/arm7.c -o "$BUILD/obj7/arm7_rt.o"
 for f in cpu machine render gx audio text; do $CC -O2 -w -c -I"$R/src/core" src/core/$f.c -o "$BUILD/objc/$f.o"; done
-for f in front settings menu_items menu_stub cheats cheats_db; do $CC $OPT -c -I"$R/src/core" -I"$R/src/app" $SDLI src/app/$f.c -o "$BUILD/objf/$f.o"; done
+for f in front settings menu_items menu_stub cheats cheats_db ui; do $CC $OPT -c -I"$R/src/core" -I"$R/src/app" $SDLI src/app/$f.c -o "$BUILD/objf/$f.o"; done
 $CC "$BUILD"/obj9/*.o "$BUILD"/obj7/*.o "$BUILD"/objc/*.o "$BUILD"/objf/*.o $SDLL -lSDL3 -lm -o "$BUILD/dbz"
 echo "built $BUILD/dbz"
