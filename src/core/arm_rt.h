@@ -133,4 +133,5 @@ uint32_t rt_cheat_add(uint32_t a, uint32_t b, unsigned shift);   /* experience /
 uint32_t rt_msg_delay(uint32_t frames);       /* "Faster messages" cheat: the frames the message parser waits after a letter */
 uint32_t rt_save_language(uint32_t lang);     /* loading a save: the language the game switches to (the setting, not the one stored in the save) */
 void rt_glyph_done(Cpu *c);                /* ... and at its end */
+void rt_blit_hook(Cpu *c);                 /* ... and at the entry of its canvas blit (a cached letter copied into a canvas) */
 void rt_glyph_hook(Cpu *c);                /* HD text: called at the entry of the game's glyph routine (text.c) */

@@ -99,7 +99,7 @@ extern int prof_on; extern uint32_t prof9[0x100000];
 void arm9_init(void); void arm7_init(void);
 extern CpuCtx arm9_ctx, arm7_ctx;
 uint8_t *rt_ram(void);
-uint32_t a9_rd32(uint32_t a); uint32_t a9_rd16(uint32_t a);
+uint32_t a9_rd32(uint32_t a); uint32_t a9_rd16(uint32_t a); uint32_t a9_rd8(uint32_t a);
 /* ---- text.c (HD text) ---- */
 extern int rt_hd_text;
 extern int rt_language;                   /* firmware language the game reads at boot (1 English, 2 French, 3 German, 4 Italian, 5 Spanish); set before arm7_init */

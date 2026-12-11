@@ -17,13 +17,15 @@
 
 unsigned long long rt_frame_no;                 /* set by the test harness (debug logs only) */
 int rt_hd_text;                                 /* set by the front end (settings hd_text) */
-typedef struct { uint32_t id; uint16_t ch; int16_t x, y; uint8_t w, h; uint8_t canvas; uint16_t npix; } Inst;
+typedef struct { uint32_t id; uint16_t ch; int16_t x, y; uint8_t w, h; uint8_t canvas; uint8_t mono; uint16_t npix; } Inst;   /* mono: a picture digit (blit), fitted to its own pixels */
 static uint32_t cbase[MAXC]; static int ncanvas;
 static uint32_t tag[MAXC][CANVAS_NIB];           /* (instance id << 4) | pixel value, 0 = none */
 static uint8_t bef[MAXC][CANVAS_NIB];            /* the canvas pixel before the letter (its background; for the passes of one letter: before the first pass) */
 static Inst inst[NINST]; static uint32_t next_id = 1;
 static struct { int active, canvas, x0, y0, w, h; uint32_t id; uint8_t before[16 * 16]; } pend;
 static struct { uint32_t src, dst, len; } dma[24]; static int ndma;
+#define NATLAS 512
+static struct { uint32_t addr; uint16_t ch; uint8_t w, h; } atlas[NATLAS]; static int natlas; static unsigned atlas_rr;   /* letters drawn into a cache: cell address -> letter */
 
 static int canvas_index(uint32_t base) {
     for (int i = 0; i < ncanvas; i++) if (cbase[i] == base) return i;
@@ -33,16 +35,34 @@ static int canvas_index(uint32_t base) {
 static inline uint32_t nib_index(int x, int y) { return ((uint32_t)(x >> 3) * 768 + (uint32_t)y * 4 + (uint32_t)((x & 7) >> 1)) * 2 + (uint32_t)(x & 1); }
 static inline int canvas_nib(int c, uint32_t ni) { uint8_t b = ram[((cbase[c] & 0x3FFFFF) + (ni >> 1)) & 0x3FFFFF]; return (ni & 1) ? b >> 4 : b & 15; }
 
+/* the instance that already shows this letter at this place (drawn again every frame, e.g. the battle panel's numbers): it is reused, so redraws use up no
+   instance ids (else letters drawn only once, like the name above them, fell out of the table after a few seconds and showed as DS pixels again) */
+static uint32_t same_shown(int ci, int x0, int y0, int w, int h, int ch) {
+    for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) {
+        int x = x0 + xx, y = y0 + yy; if (x < 0 || y < 0 || x >= 256 || y >= 192) continue;
+        uint32_t t = tag[ci][nib_index(x, y)] >> 4; if (!t) continue;
+        const Inst *q = &inst[t % NINST];
+        if (q->id == t && q->canvas == ci && q->ch == ch && q->x == x0 && q->y == y0 && q->w == w && q->h == h && next_id - t < NINST) return t;
+    }
+    for (uint32_t t = next_id - 1; t >= 1 && next_id - t <= 1024; t--) {   /* (an outline pass the later passes cover completely owns no pixel any more) */
+        const Inst *q = &inst[t % NINST];
+        if (q->id == t && q->canvas == ci && q->ch == ch && q->x == x0 && q->y == y0 && q->w == w && q->h == h) return t;
+    }
+    return 0;
+}
 static void flush_pending(void) {
     if (!pend.active) return; pend.active = 0;
+    int own = 0;
     for (int yy = 0; yy < pend.h; yy++) for (int xx = 0; xx < pend.w; xx++) {
         int x = pend.x0 + xx, y = pend.y0 + yy; if (x < 0 || y < 0 || x >= 256 || y >= 192) continue;
         uint32_t ni = nib_index(x, y); int now = canvas_nib(pend.canvas, ni);
         if (now && now != pend.before[yy * 16 + xx]) {
-            uint32_t old = tag[pend.canvas][ni] >> 4;          /* drawn over a letter drawn just before (an outline pass): keep that one's background */
-            if (!(old && pend.id - old <= PASS_WINDOW_TAG && canvas_nib(pend.canvas, ni) != 0 && pend.before[yy * 16 + xx] == (tag[pend.canvas][ni] & 15))) bef[pend.canvas][ni] = pend.before[yy * 16 + xx];
-            tag[pend.canvas][ni] = pend.id << 4 | (uint32_t)now; inst[pend.id % NINST].npix++; }
+            uint32_t old = tag[pend.canvas][ni] >> 4, gap = old > pend.id ? old - pend.id : pend.id - old;   /* drawn over a letter drawn just before (an outline pass): keep that one's background */
+            if (!(old && gap <= PASS_WINDOW_TAG && canvas_nib(pend.canvas, ni) != 0 && pend.before[yy * 16 + xx] == (tag[pend.canvas][ni] & 15))) bef[pend.canvas][ni] = pend.before[yy * 16 + xx];
+            tag[pend.canvas][ni] = pend.id << 4 | (uint32_t)now; }
+        if ((tag[pend.canvas][ni] >> 4) == pend.id) own++;
     }
+    inst[pend.id % NINST].npix = (uint16_t)own;          /* the pixels it owns now (a reused instance redrawn after the cell was cleared counts them again, not twice) */
 }
 
 /* the message parser waits `frames` after each letter (normally one game tick, so one letter per two frames, and the parser only goes on to the next letter once the wait is
@@ -61,12 +81,51 @@ void rt_glyph_hook(Cpu *c) {
     if (!rt_hd_text) return;
     flush_pending();
     uint32_t base = a9_rd32(d); int w = (int16_t)a9_rd16(d + 0x14), h = (int16_t)a9_rd16(d + 0x16);
+    if (a9_rd32(d + 8) == 4 && a9_rd32(d + 4) != 768 && (base >> 24) == 2 && w >= 1 && h >= 1 && w <= 16 && h <= 16) {   /* a letter drawn into a cache (later copied by the blit) */
+        uint32_t cell = base + (c->r[2] >> 3) * a9_rd32(d + 4) + c->r[3] * 4;
+        if (log && gx_frames >= from) fprintf(stderr, "[atlas] cell %08X char %u w %d h %d colstride %u\n", cell, arg, w, h, a9_rd32(d + 4));
+        int k; for (k = 0; k < natlas && atlas[k].addr != cell; k++) {}
+        if (k == natlas) { if (natlas == NATLAS) k = (int)(atlas_rr++ % NATLAS); else natlas++; }
+        atlas[k].addr = cell; atlas[k].ch = (uint16_t)arg; atlas[k].w = (uint8_t)w; atlas[k].h = (uint8_t)h;
+        return;
+    }
     if (!((arg >= 33 && arg <= 126) || (arg >= 0xA1 && arg <= 0xFF))) return;                 /* icons (button pictures) and spaces are not letters: they stay as the game drew them */
     if (a9_rd32(d + 4) != 768 || a9_rd32(d + 8) != 4 || (base >> 24) != 2 || w < 1 || h < 1 || w > 16 || h > 16) return;       /* not a text canvas */
     int ci = canvas_index(base); if (ci < 0) return;
-    pend.active = 1; pend.canvas = ci; pend.x0 = (int)c->r[2]; pend.y0 = (int)c->r[3]; pend.w = w; pend.h = h; pend.id = next_id++;
-    Inst *in = &inst[pend.id % NINST]; in->id = pend.id; in->ch = (uint16_t)arg; in->x = (int16_t)pend.x0; in->y = (int16_t)pend.y0; in->w = (uint8_t)w; in->h = (uint8_t)h; in->canvas = (uint8_t)ci; in->npix = 0;
+    pend.active = 1; pend.canvas = ci; pend.x0 = (int)c->r[2]; pend.y0 = (int)c->r[3]; pend.w = w; pend.h = h;
     for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) { int x = pend.x0 + xx, y = pend.y0 + yy; pend.before[yy * 16 + xx] = (x >= 0 && y >= 0 && x < 256 && y < 192) ? (uint8_t)canvas_nib(ci, nib_index(x, y)) : 0; }
+    if ((pend.id = same_shown(ci, pend.x0, pend.y0, w, h, (int)arg))) return;
+    pend.id = next_id++;
+    Inst *in = &inst[pend.id % NINST]; in->id = pend.id; in->ch = (uint16_t)arg; in->x = (int16_t)pend.x0; in->y = (int16_t)pend.y0; in->w = (uint8_t)w; in->h = (uint8_t)h; in->canvas = (uint8_t)ci; in->mono = 0; in->npix = 0;
+}
+
+/* the canvas blit: r0 canvas, r1 x, r2 y (pixels), r3 width, [sp] height, [sp+4] source (rows of 8 pixels a word), [sp+8] source row length.
+   A source that is a cached letter (see atlas) is a letter at (x, y): tagged like one the glyph routine drew. */
+void rt_blit_hook(Cpu *c) {
+    static int log = -1; if (log < 0) log = getenv("DBZ_BLITLOG") != NULL;
+    uint32_t base = c->r[0], src = a9_rd32(c->r[13] + 4); int x = (int)c->r[1], y = (int)c->r[2], w = (int)c->r[3], h = (int)a9_rd32(c->r[13]);
+    int k; for (k = 0; k < natlas && atlas[k].addr != src; k++) {}
+    if (log) fprintf(stderr, "[blit] rf %llu canvas %08X x %d y %d w %d h %d src %08X srcw %u -> %s %d\n", rt_frame_no, base, x, y, w, h, src, a9_rd32(c->r[13] + 8), k < natlas ? "char" : "-", k < natlas ? atlas[k].ch : 0);
+    if (!rt_hd_text) return;
+    flush_pending();
+    if (w < 1 || h < 1 || w > 16 || h > 16 || (base >> 24) != 2) return;
+    int ch = k < natlas ? atlas[k].ch : 0, mono = 0;
+    if (k == natlas) {                                   /* the battle panel's digits: 8 x 8 cells of a picture (0-9 and '/'), known by their pixels */
+        static const uint32_t dig[11] = { 0x8462CA68, 0x14E11B3C, 0xB269B945, 0x57F69B63, 0xDD2017C3, 0x99C43E8E, 0xF156613E, 0x682511F7, 0x333DE0C3, 0xB8913F53, 0xA24B6383 };
+        if (w != 8 || h != 8) return;
+        uint32_t sw = a9_rd32(c->r[13] + 8), rb = sw ? sw / 2 : 4, hsh = 0x811C9DC5u;
+        for (int yy = 0; yy < 8; yy++) for (int b = 0; b < 4; b++) hsh = (hsh ^ a9_rd8(src + (uint32_t)yy * rb + (uint32_t)b)) * 0x01000193u;
+        int i; for (i = 0; i < 11 && dig[i] != hsh; i++) {}
+        if (i == 11) return;
+        ch = i < 10 ? '0' + i : '/'; mono = 1;
+    }
+    if (!((ch >= 33 && ch <= 126) || (ch >= 0xA1 && ch <= 0xFF))) return;
+    int ci = canvas_index(base); if (ci < 0) return;
+    pend.active = 1; pend.canvas = ci; pend.x0 = x; pend.y0 = y; pend.w = w; pend.h = h;
+    for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) { int px = x + xx, py = y + yy; pend.before[yy * 16 + xx] = (px >= 0 && py >= 0 && px < 256 && py < 192) ? (uint8_t)canvas_nib(ci, nib_index(px, py)) : 0; }
+    if ((pend.id = same_shown(ci, x, y, w, h, ch))) return;
+    pend.id = next_id++;
+    Inst *in = &inst[pend.id % NINST]; in->id = pend.id; in->ch = (uint16_t)ch; in->x = (int16_t)x; in->y = (int16_t)y; in->w = (uint8_t)w; in->h = (uint8_t)h; in->canvas = (uint8_t)ci; in->mono = (uint8_t)mono; in->npix = 0;
 }
 
 /* the canvas is copied to VRAM by DMA: remember which RAM range goes where, so the 2D renderer can find the canvas behind a layer */
@@ -159,6 +218,73 @@ static void blend_px(uint32_t *hr, int W, int H, int X, int Y, int a, uint32_t c
     hr[Y * W + X] = r << 16 | g << 8 | b;
 }
 
+/* a bold face for the picture digits of the battle panel (they are bold blocks); the normal font if there is none */
+static stbtt_fontinfo font_b; static unsigned char *font_b_data; static int font_b_state;
+static const stbtt_fontinfo *bold_font(void) {
+    static const char *paths[] = { "C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/arialbd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+                                   "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf", "/usr/share/fonts/noto/NotoSans-Bold.ttf", NULL };
+    if (!font_b_state) {
+        font_b_state = -1;
+        for (int i = 0; paths[i] && font_b_state < 0; i++) {
+            FILE *f = fopen(paths[i], "rb"); if (!f) continue;
+            fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
+            if (sz < 1000 || sz > 40 * 1024 * 1024) { fclose(f); continue; }
+            font_b_data = malloc((size_t)sz); if (!font_b_data || fread(font_b_data, 1, (size_t)sz, f) != (size_t)sz) { fclose(f); free(font_b_data); font_b_data = NULL; continue; }
+            fclose(f);
+            if (stbtt_InitFont(&font_b, font_b_data, stbtt_GetFontOffsetForIndex(font_b_data, 0))) font_b_state = 1; else { free(font_b_data); font_b_data = NULL; }
+        }
+    }
+    return font_b_state > 0 ? &font_b : &font;
+}
+/* a picture digit (battle panel: a 5 x 5 block digit with a 1 px outline): the TrueType digit is fitted to the fill pixels the instance still owns
+   and gets an outline in the colour of its outline pixels */
+static void draw_mono(const Inst *in, uint32_t id, uint32_t *hr, int S, const uint32_t *with_text, int hofs, int vofs) {
+    int W = 256 * S, H = 192 * S, c = in->canvas;
+    int cnt[16] = {0}, edge[16] = {0}, x0 = 999, y0 = 999, x1 = -1, y1 = -1;
+    for (int yy = 0; yy < in->h; yy++) for (int xx = 0; xx < in->w; xx++) {
+        int x = in->x + xx, y = in->y + yy; if (x < 0 || y < 0 || x >= 256 || y >= 192) continue;
+        uint32_t t = tag[c][nib_index(x, y)]; if ((t >> 4) != id) continue;
+        cnt[t & 15]++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    if (x1 < 0) return;
+    for (int yy = 0; yy < in->h; yy++) for (int xx = 0; xx < in->w; xx++) {   /* the outline: the value on the edge of the owned area */
+        int x = in->x + xx, y = in->y + yy; if (x < 0 || y < 0 || x >= 256 || y >= 192) continue;
+        uint32_t t = tag[c][nib_index(x, y)]; if ((t >> 4) == id && (x == x0 || x == x1 || y == y0 || y == y1)) edge[t & 15]++;
+    }
+    int ov = 0, fv = 0; for (int v = 1; v < 16; v++) if (edge[v] > edge[ov]) ov = v;
+    for (int v = 1; v < 16; v++) if (v != ov && cnt[v] > cnt[fv]) fv = v;
+    if (!fv) { fv = ov; ov = 0; }
+    int fx0 = 999, fy0 = 999, fx1 = -1, fy1 = -1; uint32_t fcol = 0xFFFFFF, ocol = 0; int have_o = 0;
+    for (int yy = 0; yy < in->h; yy++) for (int xx = 0; xx < in->w; xx++) {
+        int x = in->x + xx, y = in->y + yy; if (x < 0 || y < 0 || x >= 256 || y >= 192) continue;
+        uint32_t t = tag[c][nib_index(x, y)]; if ((t >> 4) != id) continue;
+        int sx = (x - hofs) & 255, sy = (y - vofs) & 255; if (sy >= 192) continue;
+        if ((int)(t & 15) == fv) { fcol = with_text[sy * 256 + sx] & 0xFFFFFF; if (x < fx0) fx0 = x; if (x > fx1) fx1 = x; if (y < fy0) fy0 = y; if (y > fy1) fy1 = y; }
+        else if (ov && (int)(t & 15) == ov) { ocol = with_text[sy * 256 + sx] & 0xFFFFFF; have_o = 1; }
+    }
+    if (fx1 < 0) return;
+    const stbtt_fontinfo *f = bold_font(); int cp = in->ch;
+    int gx0, gy0, gx1, gy1; if (!stbtt_GetCodepointBox(f, cp, &gx0, &gy0, &gx1, &gy1) || gy1 <= gy0 || gx1 <= gx0) return;
+    float fw = (float)(fx1 - fx0 + 2) * S, fh = (float)(fy1 - fy0 + 2) * S;      /* the fill plus half the outline on each side: with the outline ring the digit is as big as the game's */
+    float sc = fh / (float)(gy1 - gy0), scx = sc; if ((gx1 - gx0) * scx > fw * 1.05f) scx = fw * 1.05f / (float)(gx1 - gx0);
+    int bx0, by0, bx1, by1; stbtt_GetCodepointBitmapBox(f, cp, scx, sc, &bx0, &by0, &bx1, &by1);
+    int bw = bx1 - bx0, bh = by1 - by0; if (bw <= 0 || bh <= 0 || bw > 256 || bh > 256) return;
+    unsigned char *bm = malloc((size_t)bw * bh); if (!bm) return;
+    stbtt_MakeCodepointBitmap(f, bm, bw, bh, bw, scx, sc, cp);
+    int ox = (fx0 - hofs) * S - S / 2 + (int)((fw - bw) / 2), oy = (fy0 - vofs) * S - S / 2 + (int)((fh - bh) / 2);
+    if (have_o && ocol != fcol) {
+        int R = (S + 1) / 2, mw = bw + 2 * R, mh = bh + 2 * R; unsigned char *m = calloc((size_t)mw * mh, 1);
+        if (m) {
+            for (int yy = 0; yy < bh; yy++) for (int xx = 0; xx < bw; xx++) { int a = bm[yy * bw + xx]; if (!a) continue;
+                for (int dy = -R; dy <= R; dy++) for (int dx = -R; dx <= R; dx++) if (dx * dx + dy * dy <= R * R + R / 2) { unsigned char *t = &m[(yy + R + dy) * mw + xx + R + dx]; if (*t < a) *t = (unsigned char)a; } }
+            for (int yy = 0; yy < mh; yy++) for (int xx = 0; xx < mw; xx++) blend_px(hr, W, H, ox - R + xx, oy - R + yy, m[yy * mw + xx], ocol);
+            free(m);
+        }
+    }
+    for (int yy = 0; yy < bh; yy++) for (int xx = 0; xx < bw; xx++) blend_px(hr, W, H, ox + xx, oy + yy, bm[yy * bw + xx], fcol);
+    free(bm);
+}
+
 /* draws every live letter of the canvas behind layer BG1 of one screen into the hi-res picture hr (S times the DS size).
    with_text / without_text: the DS-size pictures with and without the tagged pixels (the letter colour is taken from where they differ). scroll: the layer's offset. */
 void rt_text_draw(int c, uint32_t *hr, int S, const uint32_t *with_text, const uint32_t *without_text, int hofs, int vofs) {
@@ -168,6 +294,7 @@ void rt_text_draw(int c, uint32_t *hr, int S, const uint32_t *with_text, const u
         if (next_id - id > NINST) continue;
         Inst *in = &inst[id % NINST]; if (in->id != id || in->canvas != c || !live[id % NINST]) continue;
         if (is_pass(id)) continue;                            /* an outline / shadow pass: drawn with its letter */
+        if (in->mono) { draw_mono(in, id, hr, S, with_text, hofs, vofs); continue; }
         int sx0 = in->x - hofs, sy0 = in->y - vofs;
         /* the passes of this letter drawn just before it: their offsets and ids */
         uint32_t pid[8]; int pdx[8], pdy[8], np = 0;

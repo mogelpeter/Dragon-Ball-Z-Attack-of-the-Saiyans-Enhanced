@@ -28,3 +28,22 @@ The message bar at the bottom of the top screen in a fight is ordinary BG1 text,
 ## Outline and shadow passes
 
 The game outlines text by drawing a letter several times 1 px apart (glyph log of the battle panel: "G" at (89,8), (88,9), (90,9), (89,10), then the fill at (89,9)). `rt_text_draw` treats an instance as a pass when the same letter is drawn again at most 1 px away within the next 48 glyphs; the last instance is the letter. Its earlier passes give the outline colour (the most frequent colour of pixels they still own) and their directions: 3 or more directions = an outline ring of (S+1)/2 hi-res pixels, 1 or 2 = a shadow in those directions. The letter colour is the most frequent colour of the pixels the letter itself still owns. The cover area of a live letter is one pixel larger than its cell, so the pass pixels outside the cell are left out of the hi-res picture.
+
+## Battle panel: the blit and picture digits (2026-12-11)
+
+The panel on the bottom screen in a fight (name, LV, HP, KI) is in the same BG canvas, but only the name goes through the glyph routine. The numbers are
+**copied by a canvas blit** (`0x02008880` in the EU build, found by its first eight instruction words in both builds): `r0` canvas, `r1` x, `r2` y, `r3` width,
+`[sp]` height, `[sp+4]` source (4 bit rows, eight pixels a word), `[sp+8]` the source's row length in pixels. The source is a 256 px wide UI picture whose first
+row holds the digits `0`-`9` and `/` as 8 x 8 cells (a 5 x 5 block digit with a 1 px outline), so a digit is recognised by the pixels of its cell (FNV-1a of
+the 32 bytes), not by an address. armlift hooks the blit's entry (`rt_blit_hook`) and its `pop {r4-fp, pc}` (the same finish as a glyph); a digit becomes a
+letter instance like a glyph, drawn with a bold system font (Segoe UI Bold, Arial Bold, DejaVu Sans Bold, ...) fitted to its fill pixels, with an outline in
+the colour of its outline pixels. A letter drawn into a cache by the glyph routine (a descriptor that is not the 768-byte-column canvas) is remembered too,
+so a blit of such a cell becomes that letter.
+
+**Redraws reuse their instance.** The HP / KI numbers are blitted again every frame. Each redraw used to take a new instance id, and after ~8000 ids
+(a few seconds) letters drawn only once (the name, LV) fell out of the table and showed as DS pixels again. A letter drawn at the place, size and character of
+an instance that is still known (owning a pixel of the cell, or among the last 1024) now reuses it, and an instance's pixel count is the number of pixels it
+owns after each drawing (outline passes and fill take pixels from each other on every redraw). Debug: `DBZ_BLITLOG=1` lists every blit and what it was
+recognised as; `DBZ_VWDEPTH=<n>` makes `DBZ_VW` print n lifted blocks of history.
+
+Still pictures: the labels `LV` / `HP` / `KI` (BG1), "TOTAL" and the damage numbers (3D layer), the "Victory!!" banner and the result screen titles.
