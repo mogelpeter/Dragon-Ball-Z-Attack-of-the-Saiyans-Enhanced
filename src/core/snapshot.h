@@ -9,6 +9,9 @@
 typedef struct Snap { int loading; uint8_t *buf; size_t len, cap, pos; int err; } Snap;
 void snap_bytes(Snap *s, void *p, size_t n);
 #define SNAP(s, v) snap_bytes((s), &(v), sizeof(v))
+/* a snapshot file is untrusted input: every loaded index / count is checked against its array; a failed check refuses the file and the
+   game's state from before the load is put back (rt_snap_load) */
+#define SNAP_OK(s, cond) do { if ((s)->loading && !(cond)) (s)->err = 1; } while (0)
 
 /* one function per part of the machine (both directions) */
 void machine_snap(Snap *s);     /* machine.c: RAM, IPC, timers, DMA, card, the save chip's bus state (not its contents) */

@@ -192,7 +192,11 @@ int rt_snap_load(const char *path, const char *version, int force_mods, char *ms
     run_parts(&cur);                                                         /* this build's layout, to compare with */
     if (cur.err) FAIL("Out of memory.");
     if (!same_layout(raw, rawn, cur.buf, cur.len)) FAIL("This snapshot was made by another build of the game and cannot be loaded.");
-    Snap s = { 1, raw, rawn, rawn, 0, 0 }; run_parts(&s);                    /* cannot fail now: every part has the length it reads */
+    Snap s = { 1, raw, rawn, rawn, 0, 0 }; run_parts(&s);                    /* every part has the length it reads; its values are checked while loading */
+    if (s.err) {                                                             /* an index out of range: not made by this game. Put the state from before back */
+        Snap back = { 1, cur.buf, cur.len, cur.len, 0, 0 }; run_parts(&back);
+        FAIL("This snapshot holds values this game never makes (it was changed or not made by this game). It was not loaded.");
+    }
     rt_language = (int)rd32(h + 36);
     gx_after_load();
     free(z); free(raw); free(cur.buf);

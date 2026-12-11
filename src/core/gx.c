@@ -544,8 +544,13 @@ void gx_snap(Snap *s) {
     SNAP(s, begin_type); SNAP(s, vcount); SNAP(s, strip); SNAP(s, qs); SNAP(s, tstrip); SNAP(s, qs_n); SNAP(s, dif_amb); SNAP(s, spe_emi); SNAP(s, light_dir); SNAP(s, light_col);
     SNAP(s, vp_x1); SNAP(s, vp_y1); SNAP(s, vp_x2); SNAP(s, vp_y2); SNAP(s, swap_pending); SNAP(s, gxstat_irq); SNAP(s, gxstat_err);
     int a_fills = polys == poly_a; SNAP(s, a_fills); SNAP(s, npoly); SNAP(s, rnpoly);
+    SNAP_OK(s, npoly >= 0 && npoly <= MAXPOLY && rnpoly >= 0 && rnpoly <= MAXPOLY);
     if (s->loading) { polys = a_fills ? poly_a : poly_b; rpolys = a_fills ? poly_b : poly_a; if (npoly < 0 || npoly > MAXPOLY) npoly = 0; if (rnpoly < 0 || rnpoly > MAXPOLY) rnpoly = 0; }
     snap_polys(s, polys, npoly); snap_polys(s, rpolys, rnpoly);
+    for (int i = 0; i < npoly; i++) SNAP_OK(s, polys[i].n >= 0 && polys[i].n <= 4);
+    for (int i = 0; i < rnpoly; i++) SNAP_OK(s, rpolys[i].n >= 0 && rpolys[i].n <= 4);
+    SNAP_OK(s, mode_ >= 0 && mode_ <= 3 && sp_pos >= 0 && sp_pos <= 31 && cmd_n >= 0 && cmd_n <= 4 && cmd_i >= 0 && cmd_i <= cmd_n && nparams >= 0 && nparams < 32 &&
+               begin_type >= -1 && begin_type <= 3 && vcount >= 0 && qs_n >= 0 && qs_n <= 3);
     SNAP(s, rvp_x1); SNAP(s, rvp_y1); SNAP(s, rvp_x2); SNAP(s, rvp_y2); SNAP(s, raster_pending); SNAP(s, gx_frame); SNAP(s, gx_frames);
 }
 /* after a load: gx_frame (the DS-size 3D picture) came from the snapshot; the hi-res one of Enhanced mode is drawn again from the latched list */

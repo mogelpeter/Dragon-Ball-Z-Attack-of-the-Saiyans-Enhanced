@@ -172,6 +172,9 @@ void rt_text_begin_frame(void) {
 void text_snap(Snap *s) {
     SNAP(s, cbase); SNAP(s, ncanvas); SNAP(s, tag); SNAP(s, bef); SNAP(s, inst); SNAP(s, next_id); SNAP(s, pend); SNAP(s, dma); SNAP(s, ndma);
     SNAP(s, atlas); SNAP(s, natlas); SNAP(s, atlas_rr);
+    SNAP_OK(s, ncanvas >= 0 && ncanvas <= MAXC && ndma >= 0 && ndma <= 24 && natlas >= 0 && natlas <= NATLAS);
+    SNAP_OK(s, !pend.active || (pend.canvas >= 0 && pend.canvas < MAXC && pend.w >= 0 && pend.w <= PEND_W && pend.h >= 0 && pend.h <= 32));
+    for (int i = 0; i < NINST; i++) SNAP_OK(s, inst[i].canvas < MAXC);
 }
 
 /* ---- fonts ---- */

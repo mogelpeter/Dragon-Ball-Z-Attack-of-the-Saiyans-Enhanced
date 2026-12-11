@@ -372,6 +372,7 @@ void machine_snap(Snap *s) {
     SNAP(s, t_reload); SNAP(s, t_cnt); SNAP(s, t_ctrl); SNAP(s, t_acc);
     SNAP(s, card_buf); SNAP(s, card_len); SNAP(s, card_pos); SNAP(s, card_ctl_shadow); SNAP(s, card_busy); SNAP(s, card_cpu);
     SNAP(s, aux_cnt); SNAP(s, aux_out); SNAP(s, ee_step); SNAP(s, ee_cmd); SNAP(s, ee_wel); SNAP(s, ee_addr);
+    SNAP_OK(s, qn[0] >= 0 && qn[0] <= 16 && qn[1] >= 0 && qn[1] <= 16 && card_len <= sizeof card_buf && card_len % 4 == 0 && card_pos <= card_len && card_pos % 4 == 0 && (card_cpu == 0 || card_cpu == 1));
 }
 
 int rt_language = 1;

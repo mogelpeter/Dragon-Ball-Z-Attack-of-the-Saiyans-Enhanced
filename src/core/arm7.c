@@ -299,6 +299,7 @@ void arm7_snap(Snap *s) {
     SNAP(s, spi_out); SNAP(s, spi_step); SNAP(s, spi_addr); SNAP(s, pm_regs); SNAP(s, pm_read); SNAP(s, pm_idx); SNAP(s, tp_resp); SNAP(s, tp_n); SNAP(s, fw_cmd);
     SNAP(s, rtc_regs_wr); SNAP(s, rtc_bits); SNAP(s, rtc_cmd_done); SNAP(s, rtc_byte_i); SNAP(s, rtc_reg); SNAP(s, rtc_read); SNAP(s, rtc_cmd); SNAP(s, rtc_shift);
     SNAP(s, rtc_tx); SNAP(s, rtc_tx_len); SNAP(s, rtc_out_bit); SNAP(s, rtc_last);
+    SNAP_OK(s, tp_n >= 0 && tp_n <= 2 && pm_idx < 8 && rtc_tx_len >= 0 && rtc_tx_len <= (int)sizeof rtc_tx && rtc_byte_i >= 0 && rtc_bits >= 0 && rtc_bits <= 8);
 }
 
 void arm7_init(void) {
