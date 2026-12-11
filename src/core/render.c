@@ -49,6 +49,9 @@ static uint16_t bg_color(int eng, uint32_t dispcnt, int n, uint16_t cnt, int pal
     return rd16(g_pal + (eng ? 0x400 : 0) + idx * 2);
 }
 
+/* mosaic (BGxCNT bit 6, OBJ attribute 0 bit 12): the pixel at (x, y) shows the one at the top left of its mosaic block (MOSAIC: BG h / v, OBJ h / v,
+   block size = value + 1). Used by the game at the start of a fight (the background dissolves into blocks). */
+static void mosaic_size(uint32_t regb, int obj, int *mx, int *my) { uint16_t m = rd16(g_io + regb + 0x4C); if (obj) m >>= 8; *mx = (m & 15) + 1; *my = ((m >> 4) & 15) + 1; }
 static void draw_text_bg(Px *line, int y, int eng, int n, uint16_t cnt, uint32_t dispcnt) {
     uint32_t regb = eng ? 0x1000 : 0;
     int prio = cnt & 3, bpp8 = (cnt >> 7) & 1, size = (cnt >> 14) & 3;
@@ -57,9 +60,10 @@ static void draw_text_bg(Px *line, int y, int eng, int n, uint16_t cnt, uint32_t
     uint32_t vbase = eng ? 0x06200000u : 0x06000000u;
     int hofs = rd16(g_io + regb + 0x10 + 4 * n) & 0x1FF, vofs = rd16(g_io + regb + 0x12 + 4 * n) & 0x1FF;
     int w = (size & 1) ? 512 : 256, h = (size & 2) ? 512 : 256;
-    int yy = (y + vofs) % h;
+    int mx = 1, my = 1; if ((cnt >> 6) & 1) mosaic_size(regb, 0, &mx, &my);
+    int yy = (y - y % my + vofs) % h;
     for (int x = 0; x < 256; x++) {
-        int xx = (x + hofs) % w;
+        int xx = (x - x % mx + hofs) % w;
         uint32_t sb = sbase + ((yy / 256) * ((size & 1) ? 2 : 1) + (xx / 256)) * 0x800;
         int tx = (xx % 256) / 8, ty = (yy % 256) / 8;
         uint16_t e = rd16(g_vram + (vbase - 0x06000000u) + sb + 2 * (ty * 32 + tx));
@@ -100,8 +104,11 @@ static void draw_ext_bg(Px *line, int y, int eng, int n, uint16_t cnt, uint32_t 
     int dim = bitmap ? (size == 0 ? 128 : size == 1 ? 256 : size == 2 ? 512 : 512) : (128 << size);
     int dimy = bitmap ? (size == 0 ? 128 : size == 1 ? 256 : size == 2 ? 256 : 512) : dim;
     uint32_t sbase = ((cnt >> 8) & 31) * (bitmap ? 0x4000 : 0x800), cbase = ((cnt >> 2) & 15) * 0x4000;
+    int mx = 1, my = 1; if ((cnt >> 6) & 1) mosaic_size(regb, 0, &mx, &my);
+    int ym = y - y % my;
     for (int x = 0; x < 256; x++) {
-        int32_t px = (x0 + pa * x + pb_ * y) >> 8, py = (y0 + pc * x + pd * y) >> 8;
+        int xm = x - x % mx;
+        int32_t px = (x0 + pa * xm + pb_ * ym) >> 8, py = (y0 + pc * xm + pd * ym) >> 8;
         if (cnt & 0x2000) { px = ((px % dim) + dim) % dim; py = ((py % dimy) + dimy) % dimy; } else if (px < 0 || py < 0 || px >= dim || py >= dimy) continue;
         uint32_t base = vbase - 0x06000000u;
         uint32_t col; int set = 0;
@@ -132,14 +139,16 @@ static void draw_obj(Px *line, int y, int eng, uint32_t dispcnt) {
         int ox = a1 & 0x1FF; if (ox >= 256) ox -= 512;
         int oy = a0 & 0xFF; int dw = w, dh = h; if (rs && (a0 & 0x200)) { dw *= 2; dh *= 2; }
         int ry = (y - oy) & 0xFF; if (ry >= dh) continue;
+        int omos = (a0 >> 12) & 1, omx = 1, omy = 1; if (omos) { mosaic_size(eng ? 0x1000 : 0, 1, &omx, &omy); int ys = y - y % omy, r2 = (ys - oy) & 0xFF; if (r2 < dh) ry = r2; }
         int bpp8 = (a0 >> 13) & 1, tile = a2 & 0x3FF, pal = (a2 >> 12) & 15, prio = (a2 >> 10) & 3;
         int16_t pa = 0x100, pb = 0, pc = 0, pd = 0x100;
         if (rs) { int g = (a1 >> 9) & 31; const uint8_t *p = oam + g * 32; pa = (int16_t)rd16(p + 6); pb = (int16_t)rd16(p + 14); pc = (int16_t)rd16(p + 22); pd = (int16_t)rd16(p + 30); }
         for (int dx = 0; dx < dw; dx++) {
             int sx = ox + dx; if (sx < 0 || sx >= 256) continue;
             int tx, ty;
-            if (rs) { int cx = dx - dw / 2, cy = ry - dh / 2; tx = ((pa * cx + pb * cy) >> 8) + w / 2; ty = ((pc * cx + pd * cy) >> 8) + h / 2; if (tx < 0 || ty < 0 || tx >= w || ty >= h) continue; }
-            else { tx = dx; ty = ry; if (a1 & 0x1000) tx = w - 1 - tx; if (a1 & 0x2000) ty = h - 1 - ty; }
+            int qx = dx; if (omos && omx > 1) { int d2 = sx - sx % omx - ox; if (d2 >= 0) qx = d2; }   /* the column the mosaic block shows */
+            if (rs) { int cx = qx - dw / 2, cy = ry - dh / 2; tx = ((pa * cx + pb * cy) >> 8) + w / 2; ty = ((pc * cx + pd * cy) >> 8) + h / 2; if (tx < 0 || ty < 0 || tx >= w || ty >= h) continue; }
+            else { tx = qx; ty = ry; if (a1 & 0x1000) tx = w - 1 - tx; if (a1 & 0x2000) ty = h - 1 - ty; }
             int tcol = tx / 8, trow = ty / 8, fx = tx & 7, fy = ty & 7;
             int tn = map1d ? tile * (1 << bshift) + trow * (w / 8) * (bpp8 ? 2 : 1) + tcol * (bpp8 ? 2 : 1) : tile + trow * 32 * (bpp8 ? 1 : 1) + tcol * (bpp8 ? 2 : 1);
             uint32_t ta = (vbase - 0x06000000u) + (uint32_t)tn * 32 + (bpp8 ? fy * 8 + fx : fy * 4 + fx / 2);
@@ -282,7 +291,7 @@ void rt_render_screens(uint32_t *top, uint32_t *bottom) {
     rt_text_begin_frame(); for (int e = 0; e < 2; e++) for (int n = 0; n < 4; n++) text_canvas[e][n] = -1;
     skip_text = 0; m3d_out = m3d; under_out = under; render_engines(a, b);
     uint32_t powcnt = rd16(g_io + 0x304);
-    if (getenv("DBZ_REGS")) { fprintf(stderr, "[regs] powcnt %04X\n", powcnt); for (int e = 0; e < 2; e++) { uint32_t rb = e ? 0x1000 : 0; fprintf(stderr, "[regs] eng %c dispcnt %08X bgcnt %04X %04X %04X %04X\n", 'A' + e, rd32l(g_io + rb), rd16(g_io + rb + 8), rd16(g_io + rb + 10), rd16(g_io + rb + 12), rd16(g_io + rb + 14)); } }
+    if (getenv("DBZ_REGS")) { fprintf(stderr, "[regs] powcnt %04X\n", powcnt); for (int e = 0; e < 2; e++) { uint32_t rb = e ? 0x1000 : 0; fprintf(stderr, "[regs] f %llu eng %c dispcnt %08X bgcnt %04X %04X %04X %04X winin %04X winout %04X mosaic %04X bldcnt %04X\n", rt_frame_no, 'A' + e, rd32l(g_io + rb), rd16(g_io + rb + 8), rd16(g_io + rb + 10), rd16(g_io + rb + 12), rd16(g_io + rb + 14), rd16(g_io + rb + 0x48), rd16(g_io + rb + 0x4A), rd16(g_io + rb + 0x4C), rd16(g_io + rb + 0x50)); } }
     memcpy(top, (powcnt & 0x8000) ? a : b, sizeof a); memcpy(bottom, (powcnt & 0x8000) ? b : a, sizeof a);
     /* Enhanced mode: the screens that have something at hi-res again at hs times the size. Engine A's 3D layer comes from gx_hi (corrected by the ratio of the composed colour to the
        DS-resolution 3D colour, which keeps fades and blends); HD text: the pictures without the letters are the base and the letters are drawn on top from a TrueType font. */
