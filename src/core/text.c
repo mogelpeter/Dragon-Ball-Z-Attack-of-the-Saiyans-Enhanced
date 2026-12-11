@@ -11,9 +11,10 @@
 
 #define CANVAS_BYTES 0x6000                    /* 32 tile columns x 24 tiles x 32 bytes: a 256 x 192 canvas of 4 bit pixels, column-major */
 #define CANVAS_NIB (CANVAS_BYTES * 2)
-#define MAXC 4
+#define MAXC 8
 #define PASS_WINDOW_TAG 48                         /* (as PASS_WINDOW below) */
 #define NINST 8192
+#define PEND_W 128                                 /* the widest cell (a label picture) */
 
 unsigned long long rt_frame_no;                 /* set by the test harness (debug logs only) */
 int rt_hd_text;                                 /* set by the front end (settings hd_text) */
@@ -22,7 +23,7 @@ static uint32_t cbase[MAXC]; static int ncanvas;
 static uint32_t tag[MAXC][CANVAS_NIB];           /* (instance id << 4) | pixel value, 0 = none */
 static uint8_t bef[MAXC][CANVAS_NIB];            /* the canvas pixel before the letter (its background; for the passes of one letter: before the first pass) */
 static Inst inst[NINST]; static uint32_t next_id = 1;
-static struct { int active, canvas, x0, y0, w, h; uint32_t id; uint8_t before[16 * 16]; } pend;
+static struct { int active, canvas, x0, y0, w, h; uint32_t id; uint8_t before[PEND_W * 32]; } pend;
 static struct { uint32_t src, dst, len; } dma[24]; static int ndma;
 #define NATLAS 512
 static struct { uint32_t addr; uint16_t ch; uint8_t w, h; } atlas[NATLAS]; static int natlas; static unsigned atlas_rr;   /* letters drawn into a cache: cell address -> letter */
@@ -56,9 +57,9 @@ static void flush_pending(void) {
     for (int yy = 0; yy < pend.h; yy++) for (int xx = 0; xx < pend.w; xx++) {
         int x = pend.x0 + xx, y = pend.y0 + yy; if (x < 0 || y < 0 || x >= 256 || y >= 192) continue;
         uint32_t ni = nib_index(x, y); int now = canvas_nib(pend.canvas, ni);
-        if (now && now != pend.before[yy * 16 + xx]) {
+        if (now && now != pend.before[yy * PEND_W + xx]) {
             uint32_t old = tag[pend.canvas][ni] >> 4, gap = old > pend.id ? old - pend.id : pend.id - old;   /* drawn over a letter drawn just before (an outline pass): keep that one's background */
-            if (!(old && gap <= PASS_WINDOW_TAG && canvas_nib(pend.canvas, ni) != 0 && pend.before[yy * 16 + xx] == (tag[pend.canvas][ni] & 15))) bef[pend.canvas][ni] = pend.before[yy * 16 + xx];
+            if (!(old && gap <= PASS_WINDOW_TAG && canvas_nib(pend.canvas, ni) != 0 && pend.before[yy * PEND_W + xx] == (tag[pend.canvas][ni] & 15))) bef[pend.canvas][ni] = pend.before[yy * PEND_W + xx];
             tag[pend.canvas][ni] = pend.id << 4 | (uint32_t)now; }
         if ((tag[pend.canvas][ni] >> 4) == pend.id) own++;
     }
@@ -93,11 +94,20 @@ void rt_glyph_hook(Cpu *c) {
     if (a9_rd32(d + 4) != 768 || a9_rd32(d + 8) != 4 || (base >> 24) != 2 || w < 1 || h < 1 || w > 16 || h > 16) return;       /* not a text canvas */
     int ci = canvas_index(base); if (ci < 0) return;
     pend.active = 1; pend.canvas = ci; pend.x0 = (int)c->r[2]; pend.y0 = (int)c->r[3]; pend.w = w; pend.h = h;
-    for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) { int x = pend.x0 + xx, y = pend.y0 + yy; pend.before[yy * 16 + xx] = (x >= 0 && y >= 0 && x < 256 && y < 192) ? (uint8_t)canvas_nib(ci, nib_index(x, y)) : 0; }
+    for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) { int x = pend.x0 + xx, y = pend.y0 + yy; pend.before[yy * PEND_W + xx] = (x >= 0 && y >= 0 && x < 256 && y < 192) ? (uint8_t)canvas_nib(ci, nib_index(x, y)) : 0; }
     if ((pend.id = same_shown(ci, pend.x0, pend.y0, w, h, (int)arg))) return;
     pend.id = next_id++;
     Inst *in = &inst[pend.id % NINST]; in->id = pend.id; in->ch = (uint16_t)arg; in->x = (int16_t)pend.x0; in->y = (int16_t)pend.y0; in->w = (uint8_t)w; in->h = (uint8_t)h; in->canvas = (uint8_t)ci; in->mono = 0; in->npix = 0;
 }
+
+/* label pictures (blitted like the digits): known by the hash of their pixels; drawn again as words in the bold font, fitted to the picture's pixels */
+static const struct { uint32_t hash; uint8_t w, h; const char *text; } labels[] = {
+    { 0x1B94BC68, 16, 8, "LV" }, { 0xBFB4C915, 16, 8, "HP" }, { 0xD0DBAB5E, 16, 8, "KI" },          /* battle panel, result screen */
+    { 0xB7BE2BB0, 32, 8, "NEXT" }, { 0x46F6E1D5, 16, 8, "AP" }, { 0x48B7F32C, 8, 8, "+" },
+    { 0xEA82F061, 112, 24, "BATTLE RESULTS" },                                                              /* result screen title */
+};
+#define NLABELS ((int)(sizeof labels / sizeof labels[0]))
+#define LABEL_CH 0x100                             /* Inst.ch of a label: LABEL_CH + its index */
 
 /* the canvas blit: r0 canvas, r1 x, r2 y (pixels), r3 width, [sp] height, [sp+4] source (rows of 8 pixels a word), [sp+8] source row length.
    A source that is a cached letter (see atlas) is a letter at (x, y): tagged like one the glyph routine drew. */
@@ -105,24 +115,27 @@ void rt_blit_hook(Cpu *c) {
     static int log = -1; if (log < 0) log = getenv("DBZ_BLITLOG") != NULL;
     uint32_t base = c->r[0], src = a9_rd32(c->r[13] + 4); int x = (int)c->r[1], y = (int)c->r[2], w = (int)c->r[3], h = (int)a9_rd32(c->r[13]);
     int k; for (k = 0; k < natlas && atlas[k].addr != src; k++) {}
-    if (log) fprintf(stderr, "[blit] rf %llu canvas %08X x %d y %d w %d h %d src %08X srcw %u -> %s %d\n", rt_frame_no, base, x, y, w, h, src, a9_rd32(c->r[13] + 8), k < natlas ? "char" : "-", k < natlas ? atlas[k].ch : 0);
+    uint32_t hsh = 0x811C9DC5u; if (w >= 1 && w <= 256 && h >= 1 && h <= 64) { uint32_t sw = a9_rd32(c->r[13] + 8), rb = sw ? sw / 2 : (uint32_t)(w + 1) / 2;   /* FNV-1a of the source rows (4 bit pixels) */
+        for (int yy = 0; yy < h; yy++) for (int b = 0; b < (w + 1) / 2; b++) hsh = (hsh ^ a9_rd8(src + (uint32_t)yy * rb + (uint32_t)b)) * 0x01000193u; }
+    if (log) fprintf(stderr, "[blit] rf %llu canvas %08X x %d y %d w %d h %d src %08X srcw %u hash %08X -> %s %d\n", rt_frame_no, base, x, y, w, h, src, a9_rd32(c->r[13] + 8), hsh, k < natlas ? "char" : "-", k < natlas ? atlas[k].ch : 0);
     if (!rt_hd_text) return;
     flush_pending();
-    if (w < 1 || h < 1 || w > 16 || h > 16 || (base >> 24) != 2) return;
-    int ch = k < natlas ? atlas[k].ch : 0, mono = 0;
-    if (k == natlas) {                                   /* the battle panel's digits: 8 x 8 cells of a picture (0-9 and '/'), known by their pixels */
+    if (w < 1 || h < 1 || (base >> 24) != 2) return;
+    int ch = k < natlas ? atlas[k].ch : 0, mono = 0, lab;
+    for (lab = 0; lab < NLABELS && !(labels[lab].hash == hsh && labels[lab].w == w && labels[lab].h == h); lab++) {}
+    if (lab < NLABELS) { if (w > PEND_W || h > 32) return; ch = LABEL_CH + lab; mono = 1; }
+    else if (w > 16 || h > 16) return;
+    else if (k == natlas) {                                   /* the battle panel's digits: 8 x 8 cells of a picture (0-9 and '/'), known by their pixels */
         static const uint32_t dig[11] = { 0x8462CA68, 0x14E11B3C, 0xB269B945, 0x57F69B63, 0xDD2017C3, 0x99C43E8E, 0xF156613E, 0x682511F7, 0x333DE0C3, 0xB8913F53, 0xA24B6383 };
         if (w != 8 || h != 8) return;
-        uint32_t sw = a9_rd32(c->r[13] + 8), rb = sw ? sw / 2 : 4, hsh = 0x811C9DC5u;
-        for (int yy = 0; yy < 8; yy++) for (int b = 0; b < 4; b++) hsh = (hsh ^ a9_rd8(src + (uint32_t)yy * rb + (uint32_t)b)) * 0x01000193u;
         int i; for (i = 0; i < 11 && dig[i] != hsh; i++) {}
         if (i == 11) return;
         ch = i < 10 ? '0' + i : '/'; mono = 1;
     }
-    if (!((ch >= 33 && ch <= 126) || (ch >= 0xA1 && ch <= 0xFF))) return;
+    if (!((ch >= 33 && ch <= 126) || (ch >= 0xA1 && ch <= 0xFF) || ch >= LABEL_CH)) return;
     int ci = canvas_index(base); if (ci < 0) return;
     pend.active = 1; pend.canvas = ci; pend.x0 = x; pend.y0 = y; pend.w = w; pend.h = h;
-    for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) { int px = x + xx, py = y + yy; pend.before[yy * 16 + xx] = (px >= 0 && py >= 0 && px < 256 && py < 192) ? (uint8_t)canvas_nib(ci, nib_index(px, py)) : 0; }
+    for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) { int px = x + xx, py = y + yy; pend.before[yy * PEND_W + xx] = (px >= 0 && py >= 0 && px < 256 && py < 192) ? (uint8_t)canvas_nib(ci, nib_index(px, py)) : 0; }
     if ((pend.id = same_shown(ci, x, y, w, h, ch))) return;
     pend.id = next_id++;
     Inst *in = &inst[pend.id % NINST]; in->id = pend.id; in->ch = (uint16_t)ch; in->x = (int16_t)x; in->y = (int16_t)y; in->w = (uint8_t)w; in->h = (uint8_t)h; in->canvas = (uint8_t)ci; in->mono = (uint8_t)mono; in->npix = 0;
@@ -259,19 +272,43 @@ static void draw_mono(const Inst *in, uint32_t id, uint32_t *hr, int S, const ui
         int x = in->x + xx, y = in->y + yy; if (x < 0 || y < 0 || x >= 256 || y >= 192) continue;
         uint32_t t = tag[c][nib_index(x, y)]; if ((t >> 4) != id) continue;
         int sx = (x - hofs) & 255, sy = (y - vofs) & 255; if (sy >= 192) continue;
-        if ((int)(t & 15) == fv) { fcol = with_text[sy * 256 + sx] & 0xFFFFFF; if (x < fx0) fx0 = x; if (x > fx1) fx1 = x; if (y < fy0) fy0 = y; if (y > fy1) fy1 = y; }
-        else if (ov && (int)(t & 15) == ov) { ocol = with_text[sy * 256 + sx] & 0xFFFFFF; have_o = 1; }
+        if (ov && (int)(t & 15) == ov) { ocol = with_text[sy * 256 + sx] & 0xFFFFFF; have_o = 1; continue; }
+        if ((int)(t & 15) == fv) fcol = with_text[sy * 256 + sx] & 0xFFFFFF;      /* the fill: every value but the outline's (a word can be shaded), coloured by the most frequent */
+        if (x < fx0) fx0 = x; if (x > fx1) fx1 = x; if (y < fy0) fy0 = y; if (y > fy1) fy1 = y;
     }
     if (fx1 < 0) return;
-    const stbtt_fontinfo *f = bold_font(); int cp = in->ch;
-    int gx0, gy0, gx1, gy1; if (!stbtt_GetCodepointBox(f, cp, &gx0, &gy0, &gx1, &gy1) || gy1 <= gy0 || gx1 <= gx0) return;
-    float fw = (float)(fx1 - fx0 + 2) * S, fh = (float)(fy1 - fy0 + 2) * S;      /* the fill plus half the outline on each side: with the outline ring the digit is as big as the game's */
-    float sc = fh / (float)(gy1 - gy0), scx = sc; if ((gx1 - gx0) * scx > fw * 1.05f) scx = fw * 1.05f / (float)(gx1 - gx0);
-    int bx0, by0, bx1, by1; stbtt_GetCodepointBitmapBox(f, cp, scx, sc, &bx0, &by0, &bx1, &by1);
-    int bw = bx1 - bx0, bh = by1 - by0; if (bw <= 0 || bh <= 0 || bw > 256 || bh > 256) return;
-    unsigned char *bm = malloc((size_t)bw * bh); if (!bm) return;
-    stbtt_MakeCodepointBitmap(f, bm, bw, bh, bw, scx, sc, cp);
-    int ox = (fx0 - hofs) * S - S / 2 + (int)((fw - bw) / 2), oy = (fy0 - vofs) * S - S / 2 + (int)((fh - bh) / 2);
+    const stbtt_fontinfo *f = bold_font();
+    char one[2] = { (char)in->ch, 0 }; const char *txt = in->ch >= LABEL_CH ? labels[(in->ch - LABEL_CH) % NLABELS].text : one; int label = in->ch >= LABEL_CH;
+    /* the ink box of the text in font units (letters side by side at their advance) */
+    int ux0 = 1 << 30, uy0 = 1 << 30, ux1 = -(1 << 30), uy1 = -(1 << 30), pen = 0;
+    for (const char *p = txt; *p; p++) {
+        int adv, lsb, gx0, gy0, gx1, gy1; stbtt_GetCodepointHMetrics(f, (unsigned char)*p, &adv, &lsb);
+        if (stbtt_GetCodepointBox(f, (unsigned char)*p, &gx0, &gy0, &gx1, &gy1)) { if (pen + gx0 < ux0) ux0 = pen + gx0; if (pen + gx1 > ux1) ux1 = pen + gx1; if (gy0 < uy0) uy0 = gy0; if (gy1 > uy1) uy1 = gy1; }
+        pen += adv + (p[1] ? stbtt_GetCodepointKernAdvance(f, (unsigned char)p[0], (unsigned char)p[1]) : 0);
+    }
+    if (ux1 <= ux0 || uy1 <= uy0) return;
+    float fw = (float)(fx1 - fx0 + 1 + (have_o ? 1 : 0)) * S, fh = (float)(fy1 - fy0 + 1 + (have_o ? 1 : 0)) * S;
+    if (!label) { fw = (float)(fx1 - fx0 + 2) * S; fh = (float)(fy1 - fy0 + 2) * S; }   /* a digit: as before (the fill plus half the outline on each side) */   /* the fill (plus half the outline on each side): as big as the game's */
+    float sc = fh / (float)(uy1 - uy0), scx = sc;
+    if (label) { scx = fw / (float)(ux1 - ux0); if (scx > sc * 1.3f) scx = sc * 1.3f; if (scx < sc * 0.45f) scx = sc * 0.45f; }   /* a word fills its picture's width */
+    else if ((ux1 - ux0) * scx > fw * 1.05f) scx = fw * 1.05f / (float)(ux1 - ux0);
+    int bw = (int)((ux1 - ux0) * scx) + 3, bh = (int)((uy1 - uy0) * sc) + 3; if (bw <= 0 || bh <= 0 || bw > 1024 || bh > 256) return;
+    unsigned char *bm = calloc((size_t)bw * bh, 1); if (!bm) return;
+    pen = 0;
+    for (const char *p = txt; *p; p++) {                     /* each letter into the word's bitmap (the strongest coverage where they touch) */
+        int cp = (unsigned char)*p, adv, lsb; stbtt_GetCodepointHMetrics(f, cp, &adv, &lsb);
+        int cx0, cy0, cx1, cy1; stbtt_GetCodepointBitmapBox(f, cp, scx, sc, &cx0, &cy0, &cx1, &cy1);
+        int cw = cx1 - cx0, chh = cy1 - cy0;
+        if (cw > 0 && chh > 0 && cw <= 512 && chh <= 256) {
+            unsigned char *g = malloc((size_t)cw * chh);
+            if (g) { stbtt_MakeCodepointBitmap(f, g, cw, chh, cw, scx, sc, cp);
+                int dx = (int)((pen - ux0) * scx) + cx0 + 1, dy = (int)(uy1 * sc) + cy0 + 1;
+                for (int yy = 0; yy < chh; yy++) for (int xx = 0; xx < cw; xx++) { int X = dx + xx, Y = dy + yy; if (X < 0 || Y < 0 || X >= bw || Y >= bh) continue; unsigned char *t = &bm[Y * bw + X]; if (*t < g[yy * cw + xx]) *t = g[yy * cw + xx]; }
+                free(g); }
+        }
+        pen += adv + (p[1] ? stbtt_GetCodepointKernAdvance(f, cp, (unsigned char)p[1]) : 0);
+    }
+    int sh0 = (have_o || !label) ? S / 2 : 0, ox = (fx0 - hofs) * S - sh0 + (int)((fw - bw) / 2), oy = (fy0 - vofs) * S - sh0 + (int)((fh - bh) / 2);
     if (have_o && ocol != fcol) {
         int R = (S + 1) / 2, mw = bw + 2 * R, mh = bh + 2 * R; unsigned char *m = calloc((size_t)mw * mh, 1);
         if (m) {
@@ -285,6 +322,77 @@ static void draw_mono(const Inst *in, uint32_t id, uint32_t *hr, int S, const ui
     free(bm);
 }
 
+/* a word that the game shows as a 3D texture (the "Victory!!" banner): drawn again at S times the texture's size from the bold font.
+   col / alpha: the DS texels (w x h, alpha 0..31). The outline colour is the one on the edge of the shape, the fill rows keep the game's colours
+   top to bottom (it shades them), slant leans the word. out: w*S x h*S texels, alpha (0..31) << 16 | 15 bit colour. Returns 0 if it cannot. */
+static uint16_t mix15(uint16_t a, uint16_t b, int k) {           /* b over a, k = 0..255 */
+    int r = ((a & 31) * (255 - k) + (b & 31) * k) / 255, g = (((a >> 5) & 31) * (255 - k) + ((b >> 5) & 31) * k) / 255, bl = (((a >> 10) & 31) * (255 - k) + ((b >> 10) & 31) * k) / 255;
+    return (uint16_t)(r | g << 5 | bl << 10);
+}
+int rt_text_label_texture(const char *txt, float slant, int w, int h, int S, const uint16_t *col, const uint8_t *alpha, uint32_t *out) {
+    if (!load_font() || w <= 0 || h <= 0 || S < 1) return 0;
+    const stbtt_fontinfo *f = bold_font();
+    #define OPQ(x, y) ((x) >= 0 && (y) >= 0 && (x) < w && (y) < h && alpha[(y) * w + (x)] >= 16)
+    uint16_t ec[64]; int en[64], ne = 0;                          /* the outline: the most frequent colour on the edge of the shape */
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (OPQ(x, y) && (!OPQ(x - 1, y) || !OPQ(x + 1, y) || !OPQ(x, y - 1) || !OPQ(x, y + 1))) {
+        uint16_t c = col[y * w + x]; int k; for (k = 0; k < ne && ec[k] != c; k++) {} if (k < ne) en[k]++; else if (ne < 64) { ec[ne] = c; en[ne++] = 1; } }
+    if (!ne) return 0;
+    int b = 0; for (int k = 1; k < ne; k++) if (en[k] > en[b]) b = k; uint16_t ocol = ec[b];
+    int fx0 = w, fy0 = h, fx1 = -1, fy1 = -1;
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (OPQ(x, y) && col[y * w + x] != ocol) { if (x < fx0) fx0 = x; if (x > fx1) fx1 = x; if (y < fy0) fy0 = y; if (y > fy1) fy1 = y; }
+    if (fx1 < 0) return 0;
+    uint16_t rowc[256]; int nr = fy1 - fy0 + 1; if (nr > 256) return 0;
+    for (int y = fy0; y <= fy1; y++) {                            /* each fill row: its most frequent colour (a row without fill takes the one above) */
+        uint16_t rc[32]; int rn[32], n = 0;
+        for (int x = 0; x < w; x++) if (OPQ(x, y) && col[y * w + x] != ocol) { uint16_t c = col[y * w + x]; int k; for (k = 0; k < n && rc[k] != c; k++) {} if (k < n) rn[k]++; else if (n < 32) { rc[n] = c; rn[n++] = 1; } }
+        int bb = 0; for (int k = 1; k < n; k++) if (rn[k] > rn[bb]) bb = k;
+        rowc[y - fy0] = n ? rc[bb] : (y > fy0 ? rowc[y - fy0 - 1] : ocol);
+    }
+    #undef OPQ
+    /* the ink box of the word in font units */
+    int ux0 = 1 << 30, uy0 = 1 << 30, ux1 = -(1 << 30), uy1 = -(1 << 30), pen = 0;
+    for (const char *p = txt; *p; p++) { int adv, lsb, gx0, gy0, gx1, gy1; stbtt_GetCodepointHMetrics(f, (unsigned char)*p, &adv, &lsb);
+        if (stbtt_GetCodepointBox(f, (unsigned char)*p, &gx0, &gy0, &gx1, &gy1)) { if (pen + gx0 < ux0) ux0 = pen + gx0; if (pen + gx1 > ux1) ux1 = pen + gx1; if (gy0 < uy0) uy0 = gy0; if (gy1 > uy1) uy1 = gy1; }
+        pen += adv + (p[1] ? stbtt_GetCodepointKernAdvance(f, (unsigned char)p[0], (unsigned char)p[1]) : 0); }
+    if (ux1 <= ux0 || uy1 <= uy0) return 0;
+    int W = w * S, H = h * S, R = (3 * S + 2) / 4;                 /* the game's outline is one texel outside the fill */
+    float bx0 = (fx0 - 0.5f) * S, by0 = (fy0 - 0.5f) * S, fw = (fx1 - fx0 + 2.0f) * S, fh = (fy1 - fy0 + 2.0f) * S;   /* the fill plus half the outline on each side */
+    float sc = fh / (float)(uy1 - uy0), up = fw - fh * slant; if (up < fw * 0.5f) up = fw * 0.5f;
+    float scx = up / (float)(ux1 - ux0); if (scx > sc * 1.4f) scx = sc * 1.4f; if (scx < sc * 0.45f) scx = sc * 0.45f;
+    unsigned char *cov = calloc((size_t)W * H, 1), *ring = calloc((size_t)W * H, 1); if (!cov || !ring) { free(cov); free(ring); return 0; }
+    float inkw = (ux1 - ux0) * scx, lean = fh * slant, ox = bx0 + (fw - inkw - lean) / 2;
+    pen = 0;
+    for (const char *p = txt; *p; p++) {
+        int cp = (unsigned char)*p, adv, lsb; stbtt_GetCodepointHMetrics(f, cp, &adv, &lsb);
+        int cx0, cy0, cx1, cy1; stbtt_GetCodepointBitmapBox(f, cp, scx, sc, &cx0, &cy0, &cx1, &cy1);
+        int cw = cx1 - cx0, chh = cy1 - cy0;
+        if (cw > 0 && chh > 0 && cw <= 1024 && chh <= 1024) {
+            unsigned char *g = malloc((size_t)cw * chh);
+            if (g) { stbtt_MakeCodepointBitmap(f, g, cw, chh, cw, scx, sc, cp);
+                for (int yy = 0; yy < chh; yy++) {
+                    float Y = by0 + uy1 * sc + cy0 + yy, d = (by0 + fh - Y) * slant;   /* lean: the higher, the further right */
+                    for (int xx = 0; xx < cw; xx++) { int a = g[yy * cw + xx]; if (!a) continue;
+                        float X = ox + (pen - ux0) * scx + cx0 + xx + d; int xi = (int)floorf(X), yi = (int)Y; float fr = X - xi;
+                        if (yi < 0 || yi >= H) continue;
+                        for (int k = 0; k < 2; k++) { int xk = xi + k; if (xk < 0 || xk >= W) continue; int v = cov[yi * W + xk] + (int)(a * (k ? fr : 1 - fr) + 0.5f); cov[yi * W + xk] = (unsigned char)(v > 255 ? 255 : v); } }
+                }
+                free(g); }
+        }
+        pen += adv + (p[1] ? stbtt_GetCodepointKernAdvance(f, cp, (unsigned char)p[1]) : 0);
+    }
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { int a = cov[y * W + x]; if (!a) continue;
+        for (int dy = -R; dy <= R; dy++) for (int dx = -R; dx <= R; dx++) if (dx * dx + dy * dy <= R * R + R / 2) { int X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= W || Y >= H) continue; if (ring[Y * W + X] < a) ring[Y * W + X] = (unsigned char)a; } }
+    for (int y = 0; y < H; y++) {
+        int r = (int)((y - by0) * nr / fh); if (r < 0) r = 0; if (r >= nr) r = nr - 1;
+        for (int x = 0; x < W; x++) {
+            int a = cov[y * W + x], o = ring[y * W + x], al = a > o ? a : o;
+            uint16_t c = mix15(ocol, rowc[r], o ? a * 255 / o : 255);
+            out[y * W + x] = (uint32_t)((al * 31 + 127) / 255) << 16 | c;
+        }
+    }
+    free(cov); free(ring); return 1;
+}
+
 /* draws every live letter of the canvas behind layer BG1 of one screen into the hi-res picture hr (S times the DS size).
    with_text / without_text: the DS-size pictures with and without the tagged pixels (the letter colour is taken from where they differ). scroll: the layer's offset. */
 void rt_text_draw(int c, uint32_t *hr, int S, const uint32_t *with_text, const uint32_t *without_text, int hofs, int vofs) {
@@ -293,6 +401,7 @@ void rt_text_draw(int c, uint32_t *hr, int S, const uint32_t *with_text, const u
     for (uint32_t id = 1; id < next_id; id++) {              /* oldest first; ids are consecutive, the table keeps the last NINST */
         if (next_id - id > NINST) continue;
         Inst *in = &inst[id % NINST]; if (in->id != id || in->canvas != c || !live[id % NINST]) continue;
+        { static int il = -1; if (il < 0) il = getenv("DBZ_INSTLOG") != NULL; if (il) fprintf(stderr, "[inst] rf %llu id %u ch %u x %d y %d w %d h %d npix %u mono %d pass %d\n", rt_frame_no, id, in->ch, in->x, in->y, in->w, in->h, in->npix, in->mono, is_pass(id)); }
         if (is_pass(id)) continue;                            /* an outline / shadow pass: drawn with its letter */
         if (in->mono) { draw_mono(in, id, hr, S, with_text, hofs, vofs); continue; }
         int sx0 = in->x - hofs, sy0 = in->y - vofs;

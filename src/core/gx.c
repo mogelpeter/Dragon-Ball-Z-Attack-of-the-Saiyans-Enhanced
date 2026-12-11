@@ -230,6 +230,38 @@ static inline int texel_c(TexCache *e, const Poly *p, int u, int v, uint16_t *c)
     uint32_t val = e->val[i]; *c = (uint16_t)(val & 0xFFFF); return (int)(val >> 16);
 }
 
+/* ---- HD text for words that are 3D textures (the "Victory!!" banner): a known texture (FNV-1a of its raw bytes) is replaced in the hi-res pass by the
+   word drawn from the bold font at the pass's scale (built once, see rt_text_label_texture) ---- */
+static const struct { uint32_t hash; uint8_t fmt; uint16_t w, h; const char *text; float slant; } tex_words[] = {
+    { 0x6F583963, 1, 128, 32, "Victory!!", 0.22f },  /* the banner after a won fight (EU build) */
+};
+static struct { uint32_t hash; int S; uint32_t *px; } hitex[8]; static int nhitex;
+static uint32_t tex_hash(const Poly *p, int w, int h, int fmt) {
+    static const int bits[8] = { 0, 8, 2, 4, 8, 2, 8, 16 }; uint32_t n = (uint32_t)w * h * bits[fmt] / 8, base = (p->texparam & 0xFFFF) * 8, hs = 0x811C9DC5u;
+    for (uint32_t i = 0; i < n; i++) { const uint8_t *t = tex_ptr(base + i); hs = (hs ^ (t ? *t : 0)) * 0x01000193u; }
+    return hs;
+}
+static const uint32_t *hires_word(const Poly *p, int S) {          /* the hi-res replacement of this texture, or NULL */
+    if (!rt_hd_text || S < 2) return NULL;
+    int fmt = (p->texparam >> 26) & 7, w = 8 << ((p->texparam >> 20) & 7), h = 8 << ((p->texparam >> 23) & 7), k;
+    for (k = 0; k < (int)(sizeof tex_words / sizeof tex_words[0]); k++) if (tex_words[k].fmt == fmt && tex_words[k].w == w && tex_words[k].h == h) break;
+    static int log = -1; if (log < 0) log = getenv("DBZ_TEXHASH") != NULL;
+    if (k == (int)(sizeof tex_words / sizeof tex_words[0]) && !log) return NULL;
+    uint32_t hs = tex_hash(p, w, h, fmt);
+    if (log) { static uint32_t seen[8192]; static int ns; int j; for (j = 0; j < ns && seen[j] != (hs ^ p->texparam); j++) {} if (j == ns && ns < 8192) { seen[ns++] = hs ^ p->texparam; fprintf(stderr, "[texhash] tex %08X pltt %X fmt %d %dx%d hash %08X\n", p->texparam, p->pltt, fmt, w, h, hs); } }
+    for (k = 0; k < (int)(sizeof tex_words / sizeof tex_words[0]); k++) if (tex_words[k].hash == hs && tex_words[k].fmt == fmt && tex_words[k].w == w && tex_words[k].h == h) break;
+    if (k == (int)(sizeof tex_words / sizeof tex_words[0])) return NULL;
+    for (int i = 0; i < nhitex; i++) if (hitex[i].hash == hs && hitex[i].S == S) return hitex[i].px;
+    uint16_t *col = malloc(sizeof(uint16_t) * w * h); uint8_t *al = malloc((size_t)w * h); uint32_t *px = malloc(4 * (size_t)w * h * S * S);
+    if (!col || !al || !px) { free(col); free(al); free(px); return NULL; }
+    for (int v = 0; v < h; v++) for (int u = 0; u < w; u++) { uint16_t c = 0; int a = texel(p, u, v, &c); col[v * w + u] = c; al[v * w + u] = (uint8_t)a; }
+    int ok = rt_text_label_texture(tex_words[k].text, tex_words[k].slant, w, h, S, col, al, px);
+    free(col); free(al);
+    if (!ok) { free(px); return NULL; }
+    if (nhitex == 8) { free(px); return NULL; }                  /* (a few words at one or two scales: never full in practice) */
+    hitex[nhitex].hash = hs; hitex[nhitex].S = S; hitex[nhitex].px = px; nhitex++; return px;
+}
+
 /* ---------------------------------------------------------------- rasterizer ---- */
 typedef struct { double x, y, z, iw, r, g, b, s, t; } SV;      /* screen vertex, attributes pre-divided by w */
 
@@ -239,7 +271,7 @@ static void uv_window(const Poly *p, int *u0, int *u1, int *v0, int *v1) {   /* 
     *u0 = (int)floor(s0); *u1 = (int)ceil(s1) - 1; *v0 = (int)floor(t0); *v1 = (int)ceil(t1) - 1;
     if (*u1 < *u0) *u1 = *u0; if (*v1 < *v0) *v1 = *v0;
 }
-static void raster_tri(const Poly *p, const SV *a, const SV *b, const SV *c, int front, int tex_on, int blend_on, TexCache *tce, int y_lo, int y_hi) {
+static void raster_tri(const Poly *p, const SV *a, const SV *b, const SV *c, int front, int tex_on, int blend_on, TexCache *tce, const uint32_t *hi, int y_lo, int y_hi) {
     double area = (b->x - a->x) * (c->y - a->y) - (b->y - a->y) * (c->x - a->x);
     if (fabs(area) < 1e-9) return;
     const double inva = 1.0 / area;
@@ -272,7 +304,11 @@ static void raster_tri(const Poly *p, const SV *a, const SV *b, const SV *c, int
             uint16_t tc; double tr, tg, tb;
             #define WRAPUV(uu, vv) do { if (rs) { int k = uu >= 0 ? uu / sw : -((-uu + sw - 1) / sw); int um = uu - k * sw; uu = (fs && (k & 1)) ? sw - 1 - um : um; } else { if (uu < 0) uu = 0; if (uu >= sw) uu = sw - 1; } \
                                        if (rt) { int k = vv >= 0 ? vv / th : -((-vv + th - 1) / th); int vm = vv - k * th; vv = (ft && (k & 1)) ? th - 1 - vm : vm; } else { if (vv < 0) vv = 0; if (vv >= th) vv = th - 1; } } while (0)
-            if (gx_smooth && cur_scale > 1) {                   /* Enhanced: bilinear filter of the colours of the four nearest texels */
+            if (hi) {                                          /* HD text: the word drawn again at this pass's scale */
+                int S = cur_scale, u = (int)floor(s * S), v = (int)floor(t * S); if (u < 0) u = 0; if (v < 0) v = 0; if (u >= sw * S) u = sw * S - 1; if (v >= th * S) v = th * S - 1;
+                uint32_t hv = hi[(size_t)v * sw * S + u]; tc = (uint16_t)(hv & 0x7FFF); ta = (int)(hv >> 16);
+                tr = (tc & 31) / 31.0; tg = ((tc >> 5) & 31) / 31.0; tb = ((tc >> 10) & 31) / 31.0;
+            } else if (gx_smooth && cur_scale > 1) {            /* Enhanced: bilinear filter of the colours of the four nearest texels */
                 /* Coverage is the nearest texel's, as on the DS: the sprites are 8x8 cells cut from sheets with transparent gaps, and a blended alpha made the
                    cell borders half transparent (thin lines through every sprite). Only formats with a real alpha channel (A3I5, A5I3) blend it. */
                 double fu = s - 0.5, fv = t - 0.5; int u0 = (int)floor(fu), v0 = (int)floor(fv); double ax = fu - u0, ay = fv - v0, sr = 0, sg = 0, sb = 0, sw4 = 0, sa = 0;
@@ -328,14 +364,14 @@ static void clip_plane(Clip *c, int axis_z, int sign) {          /* keep points 
     *c = o;
 }
 
-typedef struct { const Poly *p; SV a, b, c; int front; TexCache *tce; } Tri;
+typedef struct { const Poly *p; SV a, b, c; int front; TexCache *tce; const uint32_t *hi; } Tri;
 #define GX_BANDS 16                                             /* horizontal bands rasterized in parallel (also at 1x: the 3D runs inside the frame budget) */
 static uint32_t clear_col; static float clear_z;
 static Tri *tris; static int ntri, captri, tri_tex_on, tri_blend_on;
 static void band_job(int band, void *arg) {                     /* every band sees all triangles in order, so the result equals the single-threaded one */
     (void)arg; int y0 = RH * band / GX_BANDS, y1 = RH * (band + 1) / GX_BANDS;
     for (int i = y0 * RW; i < y1 * RW; i++) { fbuf[i] = clear_col; zbuf[i] = clear_z; }      /* clearing the band is part of its job */
-    for (int i = 0; i < ntri; i++) raster_tri(tris[i].p, &tris[i].a, &tris[i].b, &tris[i].c, tris[i].front, tri_tex_on, tri_blend_on, tris[i].tce, y0, y1);
+    for (int i = 0; i < ntri; i++) raster_tri(tris[i].p, &tris[i].a, &tris[i].b, &tris[i].c, tris[i].front, tri_tex_on, tri_blend_on, tris[i].tce, tris[i].hi, y0, y1);
 }
 static void render_pass(int S) {
     set_pass(S);
@@ -368,9 +404,10 @@ static void render_pass(int S) {
               FILE *tf = fopen(fn, "rb"); if (tf) fclose(tf); else if ((tf = fopen(fn, "wb"))) { fprintf(tf, "P6\n%d %d\n255\n", tw, th); for (int yy = 0; yy < th; yy++) for (int xx = 0; xx < tw; xx++) { uint16_t cc = 0; int aa = texel(p, xx, yy, &cc); if (!aa) { fputc(255, tf); fputc(0, tf); fputc(255, tf); } else { fputc((cc & 31) * 255 / 31, tf); fputc(((cc >> 5) & 31) * 255 / 31, tf); fputc(((cc >> 10) & 31) * 255 / 31, tf); } } fclose(tf); } }
             fprintf(stderr, "[poly] #%d n%d attr %08X (alpha %d mode %d) tex %08X fmt %d %dx%d pltt %X bbox %.0f,%.0f-%.0f,%.0f z %.3f col %.2f,%.2f,%.2f\n", i, c.n, p->attr, (p->attr >> 16) & 31, (p->attr >> 4) & 3, p->texparam, (p->texparam >> 26) & 7, 8 << ((p->texparam >> 20) & 7), 8 << ((p->texparam >> 23) & 7), p->pltt, x0, y0, x1, y1, s[0].z, s[0].r / s[0].iw, s[0].g / s[0].iw, s[0].b / s[0].iw); } }
         TexCache *tce = tex_on && ((p->texparam >> 26) & 7) ? tcache_get(p) : NULL;
+        const uint32_t *hi = tex_on && ((p->texparam >> 26) & 7) && S > 1 ? hires_word(p, S) : NULL;
         for (int k = 1; k + 1 < c.n; k++) {
             if (ntri == captri) { captri = captri ? captri * 2 : 1024; tris = realloc(tris, sizeof(Tri) * captri); }
-            Tri *t = &tris[ntri++]; t->p = p; t->a = s[0]; t->b = s[k]; t->c = s[k + 1]; t->front = front; t->tce = tce;
+            Tri *t = &tris[ntri++]; t->p = p; t->a = s[0]; t->b = s[k]; t->c = s[k + 1]; t->front = front; t->tce = tce; t->hi = hi;
         }
     }
     tri_tex_on = tex_on; tri_blend_on = blend_on;

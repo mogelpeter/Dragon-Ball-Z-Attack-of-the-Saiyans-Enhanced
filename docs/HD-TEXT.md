@@ -46,4 +46,21 @@ an instance that is still known (owning a pixel of the cell, or among the last 1
 owns after each drawing (outline passes and fill take pixels from each other on every redraw). Debug: `DBZ_BLITLOG=1` lists every blit and what it was
 recognised as; `DBZ_VWDEPTH=<n>` makes `DBZ_VW` print n lifted blocks of history.
 
-Still pictures: the labels `LV` / `HP` / `KI` (BG1), the "Victory!!" banner and the result screen titles. **Kept original on purpose:** the damage numbers and the "TOTAL" count (objects: 8 x 8 / 16 x 16 digit cells; the word "TOTAL" is a 3D texture). Debug: `DBZ_OAMLOG=1` lists the objects shown with the hash and the pixels of each; `DBZ_POLYDUMP=<frame>` now counts the harness frame.
+## Picture labels and "Victory!!" (2026-12-11)
+
+**Labels.** `LV` / `HP` / `KI` (battle panel, bottom screen) and `LV` / `NEXT` / `AP` / `+` and the title "BATTLE RESULTS" (result screen, top) are cells of a
+UI picture copied by the canvas blit into a second canvas (`0x02266000` / `0x02260000`, shown on BG2). The blit hook hashes the source rows (FNV-1a of the
+4 bit pixels, any size up to 256 x 64; `DBZ_BLITLOG` prints it) and a small table maps hash + size to a word (`labels[]` in `text.c`). A label is an instance
+like a picture digit (`mono`, `ch` = `LABEL_CH` + its index) and is drawn by `draw_mono` as a word: bold font, the ink box fitted to the pixels it owns
+that are not its outline (a word fills its picture's width), outline in the colour of its edge pixels. The 2D renderer now looks for canvas letters on
+every BG layer (`text_canvas[engine][layer]`), not only BG1; `rt_text_draw` runs per layer, lowest first, with that layer's scroll.
+
+**"Victory!!".** The banner after a won fight is a 3D polygon with a 128 x 32 A3I5 texture of the word. In the hi-res 3D pass a texture whose raw bytes hash
+to a known word (`tex_words[]` in `gx.c`; `DBZ_TEXHASH=1` lists the hashes of the textures used) is sampled from a replacement built once at the pass's
+scale (`rt_text_label_texture`): the word in the bold font, leaned (italic), each row in the colour of the game's fill row (its gradient), with an outline
+ring in the colour of the shape's edge. Only with Enhanced mode (the 3D layer is not redrawn at hi-res without it).
+
+**Kept original on purpose (owner decision):** the damage numbers and the "TOTAL" count (objects: 8 x 8 / 16 x 16 digit cells) and the word "TOTAL"
+(3D texture). Debug: `DBZ_OAMLOG=1` lists the objects shown with the hash and the pixels of each; `DBZ_POLYDUMP=<frame>` counts the harness frame;
+`DBZ_INSTLOG=1` lists the letter instances drawn each frame. Note: a counter that rolls every frame (the result screen) can show a DS pixel for one frame,
+because the picture comes from VRAM, one frame behind the canvas in RAM.

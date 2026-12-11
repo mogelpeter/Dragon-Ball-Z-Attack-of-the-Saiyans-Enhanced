@@ -11,7 +11,7 @@ const uint8_t *rt_vram_banks(void);
 extern unsigned long long rt_frame_no;
 static int dbg_on, env_ready; static uint32_t layer_mask = 0xFFFFFFFFu;   /* DBZ_DBG / DBZ_LAYERS, read once */
 uint32_t *rt_hires_buf[2]; int rt_hires_scale = 1, rt_hires_has[2];
-static int skip_text, text_canvas[2] = { -1, -1};            /* HD text: leave the tagged letter pixels out; the canvas behind BG1 of each engine */
+static int skip_text, text_canvas[2][4];                      /* HD text: leave the tagged letter pixels out; the canvas behind each BG layer of each engine (-1: none) */
 static uint8_t *m3d_out;
 static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
 static uint32_t rd32l(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
@@ -70,9 +70,9 @@ static void draw_text_bg(Px *line, int y, int eng, int n, uint16_t cnt, uint32_t
         int idx, palnum = e >> 12;
         if (bpp8) idx = g_vram[ta + fy * 8 + fx]; else { uint8_t b = g_vram[ta + fy * 4 + fx / 2]; idx = (fx & 1) ? b >> 4 : b & 15; if (idx) idx += palnum * 16; }
         { static int dn = -2, dy = -1; if (dn == -2) { const char *e = getenv("DBZ_TILEDBG"); if (e) sscanf(e, "%d,%d", &dn, &dy); else dn = -1; } if (dn == n && !eng && y == dy && (x & 7) == 0) fprintf(stderr, "[tile] bg%d x%d y%d entry %04X tile %d data @%05X map @%05X\n", n, x, y, e, tile, (unsigned)(ta - (vbase - 0x06000000u)), (unsigned)(sbase + 2 * (ty * 32 + tx))); }
-        if (rt_hd_text && n == 1 && !bpp8 && idx) {                              /* HD text: is this a letter the game's glyph routine drew? */
+        if (rt_hd_text && !bpp8 && idx) {                                       /* HD text: is this a letter (or label) the game drew into a canvas? */
             uint32_t ni, addr = vbase + (uint32_t)((ta - (vbase - 0x06000000u)) + fy * 4 + fx / 2); int raw = idx & 15, c = rt_text_vram_pixel(addr, fx & 1, &ni);
-            if (c >= 0) { text_canvas[eng] = c;
+            if (c >= 0) { text_canvas[eng][n] = c;
                 if (skip_text && rt_text_tagged(c, ni, raw)) {         /* the letter is drawn again at hi-res: here the canvas shows what was there before it (its background), */
                     int u = rt_text_under(c, ni); if (!u) continue;     /* not a hole: a layer below can hold a copy of the same text (the licence screen) that would show through */
                     idx = u + palnum * 16; } }
@@ -279,14 +279,14 @@ void rt_render_screens(uint32_t *top, uint32_t *bottom) {
     if (!env_ready) { env_ready = 1; dbg_on = getenv("DBZ_DBG") != NULL; if (getenv("DBZ_LAYERS")) layer_mask = (uint32_t)strtoul(getenv("DBZ_LAYERS"), 0, 16); }
     static uint32_t a[256 * 192], b[256 * 192], a_nt[256 * 192], b_nt[256 * 192];
     if (getenv("DBZ_OAMLOG")) for (int e = 0; e < 2; e++) oam_log(e, rd32l(g_io + (e ? 0x1000 : 0)));
-    rt_text_begin_frame(); text_canvas[0] = text_canvas[1] = -1;
+    rt_text_begin_frame(); for (int e = 0; e < 2; e++) for (int n = 0; n < 4; n++) text_canvas[e][n] = -1;
     skip_text = 0; m3d_out = m3d; under_out = under; render_engines(a, b);
     uint32_t powcnt = rd16(g_io + 0x304);
     if (getenv("DBZ_REGS")) { fprintf(stderr, "[regs] powcnt %04X\n", powcnt); for (int e = 0; e < 2; e++) { uint32_t rb = e ? 0x1000 : 0; fprintf(stderr, "[regs] eng %c dispcnt %08X bgcnt %04X %04X %04X %04X\n", 'A' + e, rd32l(g_io + rb), rd16(g_io + rb + 8), rd16(g_io + rb + 10), rd16(g_io + rb + 12), rd16(g_io + rb + 14)); } }
     memcpy(top, (powcnt & 0x8000) ? a : b, sizeof a); memcpy(bottom, (powcnt & 0x8000) ? b : a, sizeof a);
     /* Enhanced mode: the screens that have something at hi-res again at hs times the size. Engine A's 3D layer comes from gx_hi (corrected by the ratio of the composed colour to the
        DS-resolution 3D colour, which keeps fades and blends); HD text: the pictures without the letters are the base and the letters are drawn on top from a TrueType font. */
-    int hd_eng[2] = { rt_hd_text && text_canvas[0] >= 0, rt_hd_text && text_canvas[1] >= 0 };
+    int hd_eng[2] = { 0, 0 }; for (int e = 0; e < 2; e++) for (int n = 0; n < 4; n++) if (rt_hd_text && text_canvas[e][n] >= 0) hd_eng[e] = 1;
     int has3d = gx_scale > 1 && gx_hi, hs = has3d ? gx_scale : (hd_eng[0] || hd_eng[1]) ? 4 : 1;
     rt_hires_has[0] = rt_hires_has[1] = 0; rt_hires_scale = hs;
     if (hs > 1) {
@@ -300,7 +300,13 @@ void rt_render_screens(uint32_t *top, uint32_t *bottom) {
             const uint32_t *L = e ? (usetext ? b_nt : b) : (usetext ? a_nt : a); const uint8_t *m = (e == 0 && usetext) ? m3d_nt : m3d; const uint32_t *un = (e == 0 && usetext) ? under_nt : under;
             uint32_t *out = hb[scr];
             Up up = { L, un, m, out, hs, use3d }; rt_par_run(up_job, &up, 16);
-            if (usetext) { uint32_t regb = e ? 0x1000 : 0; rt_text_draw(text_canvas[e], out, hs, e ? b : a, e ? b_nt : a_nt, rd16(g_io + regb + 0x14) & 0x1FF, rd16(g_io + regb + 0x16) & 0x1FF); }
+            if (usetext) {                                     /* the layers' letters, the lowest layer (highest priority value) first */
+                uint32_t regb = e ? 0x1000 : 0;
+                for (int pri = 3; pri >= 0; pri--) for (int n = 3; n >= 0; n--) {
+                    int c = text_canvas[e][n]; if (c < 0 || (rd16(g_io + regb + 8 + 2 * n) & 3) != pri) continue;
+                    int dup = 0; for (int m = 0; m < 4; m++) if (m != n && text_canvas[e][m] == c && m > n) dup = 1; if (dup) continue;
+                    rt_text_draw(c, out, hs, e ? b : a, e ? b_nt : a_nt, rd16(g_io + regb + 0x10 + 4 * n) & 0x1FF, rd16(g_io + regb + 0x12 + 4 * n) & 0x1FF);
+                } }
             rt_hires_buf[scr] = out; rt_hires_has[scr] = 1;
         }
     }
