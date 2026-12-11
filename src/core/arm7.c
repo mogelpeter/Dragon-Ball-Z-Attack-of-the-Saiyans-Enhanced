@@ -122,7 +122,12 @@ static uint8_t spi_exchange(int dev, uint8_t in) {
 static uint8_t rtc_regs_wr; static int rtc_bits, rtc_cmd_done, rtc_byte_i, rtc_reg, rtc_read; static uint8_t rtc_cmd, rtc_shift; static uint8_t rtc_tx[8]; static int rtc_tx_len; static int rtc_out_bit;
 static uint8_t bcd(int v) { return (uint8_t)(((v / 10) << 4) | (v % 10)); }
 static void rtc_load(int reg) {
-    time_t t = time(NULL); struct tm *tm = localtime(&t);
+    /* DBZ_RTC=<unix time>: a fixed clock that runs with the emulated time (263 lines a frame, ~59.83 frames a second), so a run with
+       the same input is the same every time (the game reads the clock, e.g. at the start of a battle) */
+    static int fixed = -1; static long long base;
+    if (fixed < 0) { const char *e = getenv("DBZ_RTC"); fixed = e && *e; if (fixed) base = atoll(e); }
+    time_t t = fixed ? (time_t)(base + (long long)(machine_clock / (263ull * 60ull))) : time(NULL);
+    struct tm *tm = fixed ? gmtime(&t) : localtime(&t);
     memset(rtc_tx, 0, sizeof rtc_tx); rtc_tx_len = 1;
     if (reg == 2) { rtc_tx[0] = bcd(tm->tm_year % 100); rtc_tx[1] = bcd(tm->tm_mon + 1); rtc_tx[2] = bcd(tm->tm_mday); rtc_tx[3] = bcd(tm->tm_wday); rtc_tx[4] = bcd(tm->tm_hour); rtc_tx[5] = bcd(tm->tm_min); rtc_tx[6] = bcd(tm->tm_sec); rtc_tx_len = 7; }
     else if (reg == 6) { rtc_tx[0] = bcd(tm->tm_hour); rtc_tx[1] = bcd(tm->tm_min); rtc_tx[2] = bcd(tm->tm_sec); rtc_tx_len = 3; }

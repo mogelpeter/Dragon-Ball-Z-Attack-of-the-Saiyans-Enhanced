@@ -76,6 +76,8 @@
 - ⬜ 2D window and mosaic effects: sampled 120 frames from the intro to the island, the window is never enabled and the mosaic size is 0, so they are left out until a scene (a battle?) shows them.
 - ⬜ The light, stepped (8x8 tile) translucent shapes on the island (top left of the house, a ring beside it): they are not 3D polygons (none covers that area; the 3D polygons there are 8x8 glyph / icon quads of a 256x512 atlas), so they come from a 2D layer and its blending; needs a reference picture (a DS emulator frame) to tell whether they are correct. Dev tools: `DBZ_POLYDUMP=<3D frame>` lists the polygons of a frame, `DBZ_TEXDUMP=1` writes the textures used to `dev/out/tex_*.ppm`.
 
+- ✅ **Repeatable runs (2026-12-11):** the game reads the real-time clock (e.g. when a battle starts), so two headless runs with the same input drifted apart (different RAM after 100 frames, a battle went differently). `DBZ_RTC=<unix time>` gives a fixed clock that runs with the emulated time; with it a run is the same every time, and HD text / hi-res rendering were checked to leave the game's RAM byte for byte the same (battle, frame 7600).
+
 *Lesson:* the "island ignores input" bug was the test harness silently dropping scripted inputs beyond 512 entries, not the game.
 
 ## Planned
