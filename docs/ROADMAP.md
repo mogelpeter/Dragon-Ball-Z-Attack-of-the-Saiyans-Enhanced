@@ -83,7 +83,7 @@
 ## Planned
 
 ### 10b. HD text, the rest
-Battle texts in the 3D layer ("TOTAL", damage numbers: 4 bit textures, tags on texels) and labels that are pictures (`LV` / `HP` / `KI`, "Victory!!", the result screen titles; a small table of label pictures, like `labels.bin` in DQIX): see [HD-TEXT.md](HD-TEXT.md). A fight is now reachable in repeatable headless runs (fixed clock), so these can be checked by image.
+Labels that are pictures (`LV` / `HP` / `KI`, "Victory!!", the result screen titles; a small table of label pictures, like `labels.bin` in DQIX): see [HD-TEXT.md](HD-TEXT.md). A fight is now reachable in repeatable headless runs (fixed clock), so these can be checked by image. **The damage numbers and the "TOTAL" count stay as the game draws them** (they are objects, not 3D text; owner decision 2026-12-11).
 
 ### 15. Mods: new content for the game
 A mods folder whose contents are loaded on top of the game's files at start, so the game can be extended without touching the ROM: changed or new texts, pictures, models, maps and battles, and later whole new characters (playable or enemies, with their stats, skills and sprites). Planned: a documented mod format (a folder per mod with a small description file), an in-window mod list to turn mods on and off, load-order rules, and a check that a mod fits the release (EU / USA) and the game version. Mods never write into the save file directly; content a mod adds must leave a save loadable without the mod.
@@ -93,7 +93,7 @@ Save and load the complete state of the game at any moment, not only at the game
 
 ## Not verified yet
 - Panels: gamepad and mouse by hand; restoring a backup from the list (the import behind it is tested, the restart was not clicked); the refused-save message in the window (the refusal itself is tested headless); `ui.c` on Linux.
-- HD text in battles: the message bar ("Attaque de Roi brigand améliorée.") is redrawn at HD and checked by image over 70 frames with the window's per-frame bookkeeping (`DBZ_RENDERFROM`); the stray DS pixels next to the blue name are fixed (2026-12-09). Battle texts in the 3D layer (damage numbers, "TOTAL") and the 'missed' tag are still pictures. Also not verified: on Linux (font search paths), and its look compared with a reference (font size / baseline are tuned by eye); the Windows font files are not shipped.
+- HD text in battles: the message bar ("Attaque de Roi brigand améliorée.") is redrawn at HD and checked by image over 70 frames with the window's per-frame bookkeeping (`DBZ_RENDERFROM`); the stray DS pixels next to the blue name are fixed (2026-12-09). The damage numbers and the "TOTAL" count stay original on purpose; the 'missed' tag is still a picture. Also not verified: on Linux (font search paths), and its look compared with a reference (font size / baseline are tuned by eye); the Windows font files are not shipped.
 - The 2026-12-10 sound fixes by ear in the window (the build starts and runs with a dummy audio device; the headless audio dump is louder and does not clip).
 - `Update.bat`, the SHA-1 check output in the wizard, Linux with a real display and on a Steam Deck.
 - USA: playing on to the save point and a USA save (the scripted route is timed for the EU text), the full installer run with a USA ROM, USA cheat codes in the game.

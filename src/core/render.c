@@ -8,6 +8,7 @@ void rt_video_state(const uint8_t **io, const uint8_t **pal, const uint8_t **vra
 
 static const uint8_t *g_io, *g_pal, *g_vram, *g_oam, *g_banks;   /* g_vram: per-region view for BG/OBJ, g_banks: raw banks in LCDC layout */
 const uint8_t *rt_vram_banks(void);
+extern unsigned long long rt_frame_no;
 static int dbg_on, env_ready; static uint32_t layer_mask = 0xFFFFFFFFu;   /* DBZ_DBG / DBZ_LAYERS, read once */
 uint32_t *rt_hires_buf[2]; int rt_hires_scale = 1, rt_hires_has[2];
 static int skip_text, text_canvas[2] = { -1, -1};            /* HD text: leave the tagged letter pixels out; the canvas behind BG1 of each engine */
@@ -153,6 +154,34 @@ static void draw_obj(Px *line, int y, int eng, uint32_t dispcnt) {
     }
 }
 
+/* the pixel indices of one (not rotated, 4 / 8 bit) object, row by row, w x h bytes; returns 0 for objects it cannot read */
+static int obj_pixels(int eng, int i, uint32_t dispcnt, uint8_t *pix, int *pw, int *ph) {
+    static const int sw[4][4] = { {8,16,32,64}, {16,32,32,64}, {8,8,16,32}, {0,0,0,0} }, sh[4][4] = { {8,16,32,64}, {8,8,16,32}, {16,32,32,64}, {0,0,0,0} };
+    const uint8_t *oam = g_oam + (eng ? 0x400 : 0); uint16_t a0 = rd16(oam + i * 8), a1 = rd16(oam + i * 8 + 2), a2 = rd16(oam + i * 8 + 4);
+    if (((a0 >> 8) & 3) == 2 || ((a0 >> 10) & 3) == 3) return 0;        /* hidden, bitmap; an affine object gives its unrotated pixels */
+    int w = sw[(a0 >> 14) & 3][(a1 >> 14) & 3], h = sh[(a0 >> 14) & 3][(a1 >> 14) & 3]; if (!w) return 0;
+    int map1d = (dispcnt >> 4) & 1, bshift = (dispcnt >> 20) & 3, bpp8 = (a0 >> 13) & 1, tile = a2 & 0x3FF;
+    uint32_t vbase = (eng ? 0x06600000u : 0x06400000u) - 0x06000000u;
+    for (int ty = 0; ty < h; ty++) for (int tx = 0; tx < w; tx++) {
+        int tn = map1d ? tile * (1 << bshift) + (ty / 8) * (w / 8) * (bpp8 ? 2 : 1) + (tx / 8) * (bpp8 ? 2 : 1) : tile + (ty / 8) * 32 + (tx / 8) * (bpp8 ? 2 : 1);
+        uint32_t ta = vbase + (uint32_t)tn * 32 + (bpp8 ? (ty & 7) * 8 + (tx & 7) : (ty & 7) * 4 + (tx & 7) / 2);
+        pix[ty * w + tx] = bpp8 ? g_vram[ta] : (((tx & 7) & 1) ? g_vram[ta] >> 4 : g_vram[ta] & 15);
+    }
+    *pw = w; *ph = h; return 1;
+}
+static void oam_log(int eng, uint32_t dispcnt) {                  /* DBZ_OAMLOG=1: the objects shown, with the hash of their pixels and the pixels */
+    const uint8_t *oam = g_oam + (eng ? 0x400 : 0); static uint8_t pix[64 * 64];
+    for (int i = 0; i < 128; i++) {
+        uint16_t a0 = rd16(oam + i * 8), a1 = rd16(oam + i * 8 + 2), a2 = rd16(oam + i * 8 + 4); int w, h;
+        if (!obj_pixels(eng, i, dispcnt, pix, &w, &h)) continue;
+        uint32_t hsh = 2166136261u; int n = 0; for (int k = 0; k < w * h; k++) { hsh = (hsh ^ pix[k]) * 16777619u; n += pix[k] != 0; }
+        if (!n) continue;
+        int ox = a1 & 0x1FF; if (ox >= 256) ox -= 512;
+        fprintf(stderr, "[oam] f %llu eng %d #%d aff %d x %d y %d %dx%d tile %d pal %d prio %d flip %d%d mode %d hash %08X\n", rt_frame_no, eng, i, (a0 >> 8) & 3, ox, a0 & 0xFF, w, h, a2 & 0x3FF, a2 >> 12, (a2 >> 10) & 3, (a1 >> 12) & 1, (a1 >> 13) & 1, (a0 >> 10) & 3, hsh);
+        if (w * h <= 512) for (int y = 0; y < h; y++) { char row[80]; for (int x = 0; x < w; x++) row[x] = "0123456789ABCDEF"[pix[y * w + x] & 15]; row[w] = 0; fprintf(stderr, "[oam]   %s\n", row); }
+    }
+}
+
 static uint8_t m3d[256 * 192], m3d_nt[256 * 192];                                  /* engine A: 1 where the visible pixel is the 3D layer (for the hi-res composition) */
 static uint32_t under[256 * 192], under_nt[256 * 192], *under_out;                 /* ... the colour under it, 0xFF000000 | rgb where a translucent 3D pixel blends with it */
 static uint32_t mix3d(uint32_t c, uint32_t below, uint32_t a) {                      /* the DS blend of a translucent 3D pixel (alpha 0..31) */
@@ -249,6 +278,7 @@ void rt_render_screens(uint32_t *top, uint32_t *bottom) {
     rt_video_state(&g_io, &g_pal, &g_vram, &g_oam); g_banks = rt_vram_banks();
     if (!env_ready) { env_ready = 1; dbg_on = getenv("DBZ_DBG") != NULL; if (getenv("DBZ_LAYERS")) layer_mask = (uint32_t)strtoul(getenv("DBZ_LAYERS"), 0, 16); }
     static uint32_t a[256 * 192], b[256 * 192], a_nt[256 * 192], b_nt[256 * 192];
+    if (getenv("DBZ_OAMLOG")) for (int e = 0; e < 2; e++) oam_log(e, rd32l(g_io + (e ? 0x1000 : 0)));
     rt_text_begin_frame(); text_canvas[0] = text_canvas[1] = -1;
     skip_text = 0; m3d_out = m3d; under_out = under; render_engines(a, b);
     uint32_t powcnt = rd16(g_io + 0x304);

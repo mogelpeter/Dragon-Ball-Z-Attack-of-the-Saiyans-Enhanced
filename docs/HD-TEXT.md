@@ -46,4 +46,4 @@ an instance that is still known (owning a pixel of the cell, or among the last 1
 owns after each drawing (outline passes and fill take pixels from each other on every redraw). Debug: `DBZ_BLITLOG=1` lists every blit and what it was
 recognised as; `DBZ_VWDEPTH=<n>` makes `DBZ_VW` print n lifted blocks of history.
 
-Still pictures: the labels `LV` / `HP` / `KI` (BG1), "TOTAL" and the damage numbers (3D layer), the "Victory!!" banner and the result screen titles.
+Still pictures: the labels `LV` / `HP` / `KI` (BG1), the "Victory!!" banner and the result screen titles. **Kept original on purpose:** the damage numbers and the "TOTAL" count (objects: 8 x 8 / 16 x 16 digit cells; the word "TOTAL" is a 3D texture). Debug: `DBZ_OAMLOG=1` lists the objects shown with the hash and the pixels of each; `DBZ_POLYDUMP=<frame>` now counts the harness frame.
