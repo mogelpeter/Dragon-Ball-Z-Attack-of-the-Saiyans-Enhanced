@@ -15,7 +15,7 @@
 #include <time.h>
 
 #define APP_TITLE "Dragon Ball Z - Attack of the Saiyans Enhanced"
-#define APP_VERSION "0.5.1"
+#define APP_VERSION "0.6.0"
 #define REPO_SLUG "mogelpeter/Dragon-Ball-Z-Attack-of-the-Saiyans-Enhanced"
 #define REPO_URL "https://github.com/mogelpeter/Dragon-Ball-Z-Attack-of-the-Saiyans-Enhanced"
 #define DISCORD_URL "https://discord.gg/Vb48qwrg9B"
