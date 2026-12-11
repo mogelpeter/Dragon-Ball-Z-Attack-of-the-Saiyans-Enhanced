@@ -7,5 +7,9 @@ name = "armlift"
 version = "0.1.0"
 
 [[package]]
+name = "dbzpack"
+version = "0.1.0"
+
+[[package]]
 name = "ndsx"
 version = "0.1.0"

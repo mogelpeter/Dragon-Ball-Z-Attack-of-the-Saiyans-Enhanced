@@ -36,6 +36,35 @@ priority = 0           # load order, see below
 
 Only `name` is needed (it defaults to the folder name); a folder without `mod.ini` is listed but not loaded.
 
+## Pictures: dbzpack
+
+Most pictures of the game are packed (`.imp`, `.map`) or in the game's own raw format (`.img`). `dbzpack` (next to `dbz.exe`; in a
+development tree `target/release/dbzpack`) turns them into PNG files and edited PNG files back, so no hex editor is needed:
+
+```
+dbzpack unpack data/data/etc pictures            every picture of a folder (or one file) to PNG, folders keep their layout
+dbzpack pack data/data/etc/bandai.imp pictures/bandai.imp.png mods/my-mod/data/etc/bandai.imp
+dbzpack info data/data/etc/bandai.imp            kind, size and colours
+```
+
+(Run it in the game folder; paths are relative to it.) `pack` takes the game's original file as its base and keeps everything of it
+that is not the picture (header, the map data after a field / battle background). The picture must keep its size (the game cuts frames
+out of it at fixed places).
+
+- **Colours.** The DS shows 32768 colours (5 bits per channel); a picture has a palette of 256 (or 16) of them. A palette PNG as
+  `unpack` writes it keeps its colour numbers: change colours in the palette or paint with them. Any other PNG (RGB, RGBA) is matched
+  colour by colour to the picture's palette; a new colour takes a palette entry the original picture does not use, and when none is
+  left `pack` says so (then reduce the colours or save it as a palette PNG). Colour 0 is see-through on most screens; fully
+  transparent pixels of an RGBA PNG become colour 0.
+- **Pictures with 32 colours** (`btl/res/win.imp`, `lose.imp`, `run.imp`, `menu/icon/menu_en.imp`): their own palette sits at the
+  entries 224..255; the entries below come from the game's shared palette and show as grey in the PNG. Pixels may use them, but those
+  colours cannot be changed with this picture.
+- `pack` checks that the new file reads back to exactly the pixels you gave it. The packed data is not byte-equal to the game's
+  (a different packer, the same format, about the same size); the game reads it the same way.
+
+dbzpack needs the game program (`arm9.bin` from your ROM, in the game's `data` folder) for the packed formats and finds it by itself;
+`--arm9 <file>` names it. It never reads or writes the ROM.
+
 ## Rules
 
 - **Load order:** lower `priority` first, then by folder name. When two mods change the same file, the later one wins; the list marks the
@@ -60,4 +89,5 @@ ROM as before.
 - **New files** (a file the game does not have): the game finds its files by number from its own code and data, so a new file is only
   useful together with changed game code. Planned with new characters.
 - **New characters, new battles, new maps:** need changed game data tables and code hooks; planned on the roadmap (step 15).
+- **Other formats** (models, maps' extra data, battle data, texts, sounds) have no unpack tool yet: replace them as whole files.
 - **Changed program code** (`arm9.bin` / `arm7.bin`): the program is recompiled to C when the game is built, so a mod cannot replace it.

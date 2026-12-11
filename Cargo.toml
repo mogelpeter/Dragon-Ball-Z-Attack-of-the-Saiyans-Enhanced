@@ -1,3 +1,3 @@
 [workspace]
-members = ["tools/ndsx", "tools/armlift"]
+members = ["tools/ndsx", "tools/armlift", "tools/dbzpack"]
 resolver = "2"

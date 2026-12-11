@@ -7,10 +7,12 @@ if "%BUILD%"=="" set BUILD=build
 if "%BOOT%"=="" set BOOT=dev\bin\boot.exe
 set R=%CD%
 set CDF=%CD:\=/%
-cargo build --release -p armlift || exit /b 1
+cargo build --release -p armlift -p dbzpack || exit /b 1
 if not exist %EXTRACTED%\arm9.bin ( echo run ndsx first & exit /b 1 )
 target\release\armlift.exe arm9 %EXTRACTED%\arm9.bin %BUILD%\gen || exit /b 1
 target\release\armlift.exe arm7 %EXTRACTED%\arm7.bin %BUILD%\gen7 || exit /b 1
+rem the picture tool for mods (docs\MODS.md) goes next to the game
+copy /y target\release\dbzpack.exe %BUILD%\ >nul
 if not exist %BUILD%\obj9 mkdir %BUILD%\obj9
 if not exist %BUILD%\obj7 mkdir %BUILD%\obj7
 if not exist %BUILD%\objc mkdir %BUILD%\objc

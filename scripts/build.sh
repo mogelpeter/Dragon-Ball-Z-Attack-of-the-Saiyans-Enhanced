@@ -6,10 +6,11 @@ cd "$(dirname "$0")/.."
 EXTRACTED=${EXTRACTED:-extracted}; BUILD=${BUILD:-build}; CC=${CC:-$(command -v clang || command -v gcc)}
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 4)}
 if [ -z "$SKIP_LIFT" ]; then      # SKIP_LIFT=1: reuse $BUILD/gen and gen7 made elsewhere (for testing without cargo)
-  cargo build --release -p armlift
+  cargo build --release -p armlift -p dbzpack
   [ -f "$EXTRACTED/arm9.bin" ] || { echo "run ndsx first"; exit 1; }
   target/release/armlift arm9 "$EXTRACTED/arm9.bin" "$BUILD/gen"
   target/release/armlift arm7 "$EXTRACTED/arm7.bin" "$BUILD/gen7"
+  cp -f target/release/dbzpack "$BUILD/dbzpack"    # the picture tool for mods (docs/MODS.md)
 fi
 mkdir -p "$BUILD/obj9" "$BUILD/obj7" "$BUILD/objc" "$BUILD/objf"
 R=$(pwd)

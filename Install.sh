@@ -20,6 +20,6 @@ echo "== Recompiling the game code"
 rm -rf build
 sh scripts/build.sh
 echo "== Putting the game folder together"
-mkdir -p game && rm -rf game/data && cp build/dbz game/dbz && cp -r extracted game/data
+mkdir -p game && rm -rf game/data && cp build/dbz game/dbz && { [ ! -f build/dbzpack ] || cp -f build/dbzpack game/dbzpack; } && cp -r extracted game/data
 printf 'version %s\nbuilt %s\nrom sha1 %s\n' "$(cat VERSION 2>/dev/null || echo ?)" "$(date -u +%Y-%m-%d)" "$SUM" > game/version.txt
 echo "== Done: run game/dbz (on a Steam Deck: add it as a non-Steam game)"

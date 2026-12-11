@@ -1,0 +1,8 @@
+[package]
+name = "dbzpack"
+version = "0.1.0"
+edition = "2021"
+description = "Unpacks the game's pictures (dIMG / dIMP / dMAP) to PNG and packs edited PNGs back, for mods"
+license = "GPL-3.0-or-later"
+
+[dependencies]

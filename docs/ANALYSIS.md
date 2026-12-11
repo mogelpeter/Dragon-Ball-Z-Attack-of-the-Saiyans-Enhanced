@@ -56,6 +56,11 @@ Decompressor = `0x0200A6C0` (LZ-style, 256-entry offset table built from three s
   `c<0x10` copy `c+1` literals; `0x10` repeat previous byte `next+3` times; `0x11..0x1F` no-op;
   `0x20..0x7F` copy `(c>>4)+1` bytes from `table[c&15]` (relative to the output position); `>=0x80` copy `(c&15)+3` bytes from `table[next_byte]`, then `(c>>4)&7` literals.
 - `table[0..31]` are fixed offsets (-1..-16, -18..-48 step 2); `table[i>=32] = t2[i>>5]*width + t1[i&31]` (2-D neighbour offsets, hence width is an input), then 14 entries are swapped with a permutation list. Tables are read from the user's arm9.bin at runtime of the tool.
+- dIMP with 32 colours (4 files: `btl/res/win|lose|run.imp`, `menu/icon/menu_en.imp`): the pixels use entries 224..255 for the
+  file's own colours (e.g. `lose.imp` has 8 non-zero colours and uses exactly 224..231) and some lower entries of the game's shared palette.
+- Packing (tools/dbzpack): any stream of these commands decodes; a greedy packer (longest copy over all 256 table offsets, runs, literals,
+  up to 7 literals after a long copy) is within 0.1 % of the game's sizes over all 36 dIMP + 500 dMAP and the game reads it identically.
+  dMAP: u32 @+8 is the end of the stream rounded up to 2 bytes; the data after it is kept.
 - Loader: `0x02012C50(path, flags, buf)` checks the magic word `0x504D4964` and calls `0x0200A944`; non-dIMP data goes through `0x02083210` (probably dIMG/raw path).
 
 ## dIMG format (verified on all 119 files)
