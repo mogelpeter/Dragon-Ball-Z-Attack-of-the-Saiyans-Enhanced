@@ -113,7 +113,11 @@ void menu_show(int on) { if (g_hwnd) { SetMenu(g_hwnd, on ? g_bar : NULL); if (o
 void menu_check(int id, int on) { if (g_bar) CheckMenuItem(g_bar, (UINT)id, MF_BYCOMMAND | (on ? MF_CHECKED : MF_UNCHECKED)); }
 void menu_enable(int id, int on) { if (g_bar) EnableMenuItem(g_bar, (UINT)id, MF_BYCOMMAND | (on ? MF_ENABLED : MF_GRAYED)); }
 int menu_poll(void) { if (g_qr == g_qw) return 0; int id = g_queue[g_qr]; g_qr = (g_qr + 1) % QUEUE_N; return id; }
-void menu_open_path(const char *path) { wchar_t w[1200]; MultiByteToWideChar(CP_UTF8, 0, path, -1, w, 1200); ShellExecuteW(NULL, L"open", w, NULL, NULL, SW_SHOWNORMAL); }
+void menu_os_version(char *out, size_t n) {
+    typedef LONG (WINAPI *Ver_t)(OSVERSIONINFOW *); OSVERSIONINFOW v = { sizeof v }; Ver_t f = (Ver_t)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
+    if (f && !f(&v)) snprintf(out, n, "Windows %lu.%lu build %lu", v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber); else snprintf(out, n, "Windows");
+}
+void menu_open_path(const char *path) { wchar_t w[2100]; if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, w, 2100)) return; ShellExecuteW(NULL, L"open", w, NULL, NULL, SW_SHOWNORMAL); }
 void menu_relaunch(void) {
     STARTUPINFOW si = { sizeof si }; PROCESS_INFORMATION pi;
     wchar_t cmd[2048]; wcsncpy(cmd, GetCommandLineW(), 2047); cmd[2047] = 0;

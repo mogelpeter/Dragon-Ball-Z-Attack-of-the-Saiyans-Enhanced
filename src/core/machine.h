@@ -109,7 +109,7 @@ int rt_text_tagged(int canvas, uint32_t ni, int shown);
 int rt_text_under(int canvas, uint32_t ni);        /* the canvas pixel before the letter was drawn there (0 = transparent) */
 void rt_text_begin_frame(void);
 int rt_text_label_texture(const char *txt, float slant, int w, int h, int S, const uint16_t *col, const uint8_t *alpha, uint32_t *out);   /* a word texture at S times its size (text.c) */
-void rt_text_set_datadir(const char *dir);
+void rt_text_set_datadir(const char *dir); const char *rt_text_font_path(void);
 int rt_ui_text_width(float px, const char *utf8);    /* the window's panels: the system font (none: 0 / nothing drawn) */
 int rt_ui_text(uint32_t *argb, int w, int h, int x, int y, float px, uint32_t rgb, const char *utf8);
 void rt_text_draw(int canvas, uint32_t *hr, int S, const uint32_t *with_text, const uint32_t *without_text, int hofs, int vofs);   /* ARM9 bus reads (text.c) */

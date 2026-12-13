@@ -8,7 +8,9 @@
 #include "settings.h"
 #include "ui.h"
 #include "snapshot.h"
+#include "report.h"
 #include <SDL3/SDL.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,7 +35,7 @@ static int ed_open, ed_row, ed_col, ed_wait, ed_top, ed_all, ed_flash = -1; stat
 static int md_open, md_sel, md_top, md_changed; static char md_dir[700];           /* Mods list; md_changed: a mod was turned on / off (needs a restart) */
 static int bk_open, bk_sel, bk_top, bk_n, bk_valid[40]; static char bk_name[40][260];   /* Save backups list */
 /* a question inside the window (no pop-up): kind says what the answer does, arg which item */
-enum { DL_NONE, DL_RISKY, DL_RESTORE, DL_REFUSED, DL_INFO, DL_MODS, DL_SNAPMODS, DL_SNAPSAVE, DL_SNAPDEL };
+enum { DL_NONE, DL_RISKY, DL_RESTORE, DL_REFUSED, DL_INFO, DL_MODS, DL_SNAPMODS, DL_SNAPSAVE, DL_SNAPDEL, DL_BUG };
 static int dl_kind, dl_sel, dl_arg, dl_n; static char dl_title[120], dl_text[1400]; static const char *dl_btn[3];
 static const int sizes[6] = { 1, 2, 3, 4, 6, 8 };
 
@@ -170,31 +172,90 @@ static void url_enc(const char *in, char *out, size_t n) {          /* percent-e
         else { out[o++] = '%'; out[o++] = hex[c >> 4]; out[o++] = hex[c & 15]; } }
     out[o] = 0;
 }
+/* ---- bug report (Help > Report a bug, F10): everything needed to see and repeat the problem in one zip: what was on the screens (as drawn at hi-res and as the DS draws
+   it), a snapshot of the running game, the save file, the settings, the PC, what was chosen in the menu before. Then the player picks where to send it. The game
+   itself sends nothing: a Discord webhook in public source code would be open to everybody. ---- */
+static struct { Uint64 ms; int id; } act[40]; static unsigned act_n;      /* the last things chosen (menu or key), oldest overwritten */
+static void act_note(int id) { act[act_n % 40].ms = SDL_GetTicks(); act[act_n++ % 40].id = id; }
+static const char *act_name(int id) {
+    static char s[80]; int o = 0; const char *l = NULL;
+    for (const MenuItem *m = g_menu_items; m->kind != MK_STOP; m++) if (m->kind == MK_ITEM && m->id == id) { l = m->label; break; }
+    if (!l) { snprintf(s, sizeof s, "item %d", id); return s; }
+    for (; *l && o < 78; l++) if (*l != '&') s[o++] = *l;
+    s[o] = 0; return s;
+}
+static char bug_dir[800], bug_info[6000], bug_short[700];
+static void dl_open(int kind, int arg, const char *title, const char *text, const char *b0, const char *b1, int def);
+static void toast(const char *t, const char *b);
+static int sn_busy(void);
+static int bug_screens(const char *path) {                                /* both screens, one above the other, with the hi-res pictures where there are any */
+    int S = rt_hires_has[0] || rt_hires_has[1] ? rt_hires_scale : 1, W = 256 * S, H = 192 * S; uint32_t *buf = malloc((size_t)W * H * 2 * 4); if (!buf) return 0;
+    for (int s = 0; s < 2; s++) for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) buf[(s * H + y) * W + x] = rt_hires_has[s] ? rt_hires_buf[s][y * W + x] : fb[s][(y / S) * 256 + x / S];
+    SDL_Surface *sf = SDL_CreateSurfaceFrom(W, H * 2, SDL_PIXELFORMAT_XRGB8888, buf, W * 4); int ok = sf && SDL_SavePNG(sf, path);
+    SDL_DestroySurface(sf); free(buf); return ok;
+}
+static void bug_add(const char *fmt, ...) {
+    size_t n = strlen(bug_info); va_list ap; va_start(ap, fmt); vsnprintf(bug_info + n, sizeof bug_info - n, fmt, ap); va_end(ap);
+}
+static void bug_describe(void) {
+    char os[120]; menu_os_version(os, sizeof os); bug_info[0] = 0;
+    const char *rn = SDL_GetRendererName(ren), *rf = rompath; for (const char *p = rompath; *p; p++) if (*p == '/' || *p == '\\') rf = p + 1;   /* the file's name only: the folder can hold the player's name */
+    snprintf(bug_short, sizeof bug_short, "Version %s, game %.4s, %s\nlayout %d, 3D %dx, HD text %d, language %d, renderer %s\n", APP_VERSION, ram + 0x3FFE00 + 0xC, os, g_set.layout, g_set.res3d, g_set.hd_text, g_set.language, rn ? rn : "?");
+    bug_add("%s %s\nGame code: %.4s, ROM file: %s\n", APP_TITLE, APP_VERSION, ram + 0x3FFE00 + 0xC, rf);
+    { char vt[300] = "", vp[800]; snprintf(vp, sizeof vp, "%sversion.txt", base); FILE *vf = fopen(vp, "r"); if (vf) { size_t n = fread(vt, 1, sizeof vt - 1, vf); vt[n] = 0; fclose(vf); bug_add("%s\n", vt); } }
+    bug_add("\nSystem: %s\nCPU threads: %d, RAM: %d MB\nRenderer: %s, video: %s, audio: %s\n", os, SDL_GetNumLogicalCPUCores(), SDL_GetSystemRAM(), rn ? rn : "?", SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "?", SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "none");
+    { int w = 0, h = 0; SDL_GetWindowSizeInPixels(win, &w, &h); const SDL_DisplayMode *dm = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(win));
+      bug_add("Window: %d x %d, display: %d x %d, %.0f Hz, scale %.2f\n", w, h, dm ? dm->w : 0, dm ? dm->h : 0, dm ? dm->refresh_rate : 0.0f, SDL_GetWindowDisplayScale(win)); }
+    bug_add("HD text font: %s\nGamepad: %s\n", rt_text_font_path(), pad && SDL_GetGamepadName(pad) ? SDL_GetGamepadName(pad) : "none");
+    bug_add("\nRunning for %u s, 3D frame %u, ARM9 pc %08X, ARM7 pc %08X\nPaused: %d, fast forward: %d, game is saving: %d, last save refused: %d, sound underruns: %d\n", (unsigned)(SDL_GetTicks() / 1000), (unsigned)gx_frames, (unsigned)arm9_ctx.pc, (unsigned)arm7_ctx.pc, paused, turbo, sn_busy(), rt_save_refused != 0, SDL_GetAtomicInt(&au_under_n));
+    bug_add("Save slot %d, language %d, layout %d, 3D %dx, HD text %d (all settings: settings.txt)\n", g_set.save_slot, g_set.language, g_set.layout, g_set.res3d, g_set.hd_text);
+    bug_add("\nCheats on:"); int any = 0;
+    for (int i = 0; i < g_ncheats && strlen(bug_info) < 3600; i++) if (g_cheats[i].on) { bug_add("%s %s", any ? "," : "", g_cheats[i].name); any = 1; }
+    bug_add("%s\nMods loaded:", any ? "" : " none"); any = 0;
+    for (int i = 0; i < g_nmods && strlen(bug_info) < 4200; i++) if (g_mods[i].loaded) { bug_add("%s %s %s (%d files)", any ? "," : "", g_mods[i].folder, g_mods[i].version, g_mods[i].nfiles); any = 1; }
+    bug_add("%s\n\nChosen before (seconds since the start):\n", any ? "" : " none");
+    for (unsigned i = act_n > 40 ? act_n - 40 : 0; i < act_n; i++) bug_add("  %6.1f  %s\n", act[i % 40].ms / 1000.0, act_name(act[i % 40].id));
+}
+static void bug_settings(Zip *z) {                                        /* settings.ini without the ROM's path */
+    char p[700], line[1700], *out = calloc(1, 20000); if (!out) return; snprintf(p, sizeof p, "%ssettings.ini", base); settings_save();
+    FILE *f = fopen(p, "r"); size_t n = 0;
+    if (f) { while (fgets(line, sizeof line, f)) { const char *t = line; while (*t == ' ' || *t == '\t') t++; if (!strncmp(t, "rom", 3)) continue; size_t l = strlen(line); if (n + l < 20000) { memcpy(out + n, line, l); n += l; } } fclose(f); }
+    zip_add(z, "settings.txt", out, n); free(out);
+}
 static void bug_report(void) {
-    char dir[700], p[800]; snprintf(dir, sizeof dir, "%sbugreports", base); SDL_CreateDirectory(dir);
+    if (dl_kind) return;                                                  /* a question is open: answer it first */
+    char dir[700], f[900], zn[900]; snprintf(dir, sizeof dir, "%sbugreports", base); SDL_CreateDirectory(dir);
     time_t now = time(NULL); char ts[40]; strftime(ts, sizeof ts, "%Y%m%d-%H%M%S", localtime(&now));
-    snprintf(p, sizeof p, "%s/%s", dir, ts); SDL_CreateDirectory(p);
-    char f[860]; snprintf(f, sizeof f, "%s/screenshot.png", p); screenshot_to(f);
-    char info[3000]; int n = snprintf(info, sizeof info,
-        "Game: %s %s\nGame code: %.4s, save slot %d, language %d\nPlatform: %s\nARM9 pc %08X, frame %u\n\nSettings: layout=%d scale=%d integer=%d smooth=%d fullscreen=%d swap=%d res3d=%d hd_text=%d\n",
-        APP_TITLE, APP_VERSION, ram + 0x3FFE00 + 0xC, g_set.save_slot, g_set.language, SDL_GetPlatform(), (unsigned)arm9_ctx.pc, (unsigned)gx_frames,
-        g_set.layout, g_set.window_scale, g_set.integer_scaling, g_set.smooth, g_set.fullscreen, g_set.swap_screens, g_set.res3d, g_set.hd_text);
-    n += snprintf(info + n, sizeof info - n, "Cheats on:"); int any = 0;
-    for (int i = 0; i < g_ncheats && n < (int)sizeof info - 120; i++) if (g_cheats[i].on) { n += snprintf(info + n, sizeof info - n, "%s %s", any ? "," : "", g_cheats[i].name); any = 1; }
-    if (!any) n += snprintf(info + n, sizeof info - n, " none");
-    n += snprintf(info + n, sizeof info - n, "\nMods loaded:"); any = 0;
-    for (int i = 0; i < g_nmods && n < (int)sizeof info - 160; i++) if (g_mods[i].loaded) { n += snprintf(info + n, sizeof info - n, "%s %s %s (%d files)", any ? "," : "", g_mods[i].folder, g_mods[i].version, g_mods[i].nfiles); any = 1; }
-    if (!any) n += snprintf(info + n, sizeof info - n, " none");
-    snprintf(info + n, sizeof info - n, "\n");
-    snprintf(f, sizeof f, "%s/info.txt", p); FILE *o = fopen(f, "w"); if (o) { fputs(info, o); fclose(o); }
-    rt_eeprom_flush_now(); snprintf(f, sizeof f, "%s/save-copy.sav", p); { FILE *a = fopen(savepath, "rb"), *b = a ? fopen(f, "wb") : NULL; if (b) { char buf[4096]; size_t k; while ((k = fread(buf, 1, sizeof buf, a)) > 0) fwrite(buf, 1, k, b); } if (b) fclose(b); if (a) fclose(a); }
-    menu_open_path(p);
-    if (menu_confirm(win, "Report a bug", "A folder with a screenshot, your settings and a copy of the current save was made and opened.\n\nOpen the GitHub bug report form now? It is filled in with your version and settings; describe what happened and drag the screenshot from the folder into it.\n\n(No = only keep the folder. You can also message me on Discord: Help > Join the Discord.)")) {
-        char body[3600], eb[3600 * 3], url[12000];
-        snprintf(body, sizeof body, "**What happened?**\n\n\n**What did you expect?**\n\n\n**How to repeat it**\n\n\n---\n```\n%s```\n(Attach screenshot.png from the opened bugreports folder.)\n", info);
-        url_enc(body, eb, sizeof eb);
-        snprintf(url, sizeof url, REPO_URL "/issues/new?title=%s&labels=bug&body=%s", "Bug%3A%20", eb);
-        menu_open_path(url);
+    snprintf(bug_dir, sizeof bug_dir, "%s/%s", dir, ts); SDL_CreateDirectory(bug_dir);
+    snprintf(zn, sizeof zn, "%s/dbz-bugreport-%s.zip", bug_dir, ts);
+    Zip z; int ok = zip_open(&z, zn);
+    if (ok) {
+        rt_eeprom_flush_now(); bug_describe();
+        snprintf(f, sizeof f, "%s/game.dbzs", bug_dir); const char *se = rt_snap_write(f, APP_VERSION, fb[0], fb[1]);
+        if (se) bug_add("\nNo snapshot: %s\n", se); else zip_add_file(&z, "game.dbzs", f);
+        SDL_RemovePath(f);
+        zip_add(&z, "info.txt", bug_info, strlen(bug_info)); bug_settings(&z);
+        snprintf(f, sizeof f, "%s/screenshot-ds.png", bug_dir); screenshot_to(f); zip_add_file(&z, "screenshot-ds.png", f); SDL_RemovePath(f);
+        snprintf(f, sizeof f, "%s/screenshot.png", bug_dir); if (bug_screens(f)) zip_add_file(&z, "screenshot.png", f);   /* this one also stays beside the zip, to show in a post */
+        zip_add_file(&z, "save.sav", savepath);
+        snprintf(f, sizeof f, "%s.refused", savepath); zip_add_file(&z, "save.refused.sav", f);
+        ok = zip_close(&z);
+    }
+    if (!ok) { SDL_RemovePath(zn); dl_open(DL_INFO, 0, "Report a bug", "The report could not be written. Is the disk full or the game folder write-protected?", "OK", NULL, 0); return; }
+    dl_open(DL_BUG, 0, "Report a bug", "One file with everything needed to find the problem was made: a picture of both screens, a snapshot of the game as it is now, your save file, your settings and some facts about the PC (not your name, no folders, not the ROM).\n\nNothing was sent. Where do you want to report it? The folder with the file opens too: drag the .zip into your post and write what happened.", "Discord", "GitHub", 0);
+    dl_btn[2] = "Only the file"; dl_n = 3;
+}
+static void bug_send(int where) {                                         /* 0 Discord, 1 GitHub, 2 only the file */
+    menu_open_path(bug_dir);
+    if (where == 2) return;
+    char body[1300]; snprintf(body, sizeof body, "**What happened?**\n\n\n**What did you expect?**\n\n\n**How to repeat it**\n\n\n```\n%s```\n", bug_short);
+    if (where == 0) {
+        SDL_SetClipboardText(body); menu_open_path(DISCORD_URL);
+        toast("Report a bug", "The text of the report is in the clipboard: paste it on Discord (Ctrl+V) and drag the .zip from the opened folder into the same message.");
+    } else {
+        char eb[1700], url[2000]; url_enc(body, eb, sizeof eb);            /* (Windows opens no address longer than about 2000 characters; the rest is in the zip) */
+        snprintf(url, sizeof url, REPO_URL "/issues/new?title=Bug%%3A%%20&labels=bug&body=%s", eb); menu_open_path(url);
+        toast("Report a bug", "Describe what happened in the form that opened and drag the .zip from the opened folder into it.");
     }
 }
 
@@ -346,6 +407,7 @@ static void dl_answer(int b) {                                           /* b = 
     else if (kind == DL_SNAPMODS && b == 0) sn_load(dl_arg, 1);
     else if (kind == DL_SNAPSAVE && b == 0) sn_take(dl_arg, 0);
     else if (kind == DL_SNAPDEL && b == 0) sn_delete(dl_arg);
+    else if (kind == DL_BUG && b >= 0) bug_send(b);
     else if (kind == DL_REFUSED && b == 0) { for (int i = 0; i < g_ncheats; i++) g_cheats[i].on = 0; cheats_save(); }
     else if (kind == DL_RESTORE && b == 0) {
         char dir[700], p[1000]; bk_dir(dir, sizeof dir); snprintf(p, sizeof p, "%s/%s", dir, bk_name[dl_arg]);
@@ -600,6 +662,7 @@ static void sn_draw(void) {
 }
 
 static void handle(int id) {
+    act_note(id);
     switch (id) {
     case MI_PAUSE: paused = !paused; break;
     case MI_TURBO: turbo = !turbo; break;
@@ -980,7 +1043,7 @@ int main(int argc, char **argv) {
         if (bk_open) bk_draw();
         if (md_open) md_draw();
         if (sn_open) sn_draw();
-        if (dl_kind) { const char *bt[2] = { dl_btn_text(0), dl_n > 1 ? dl_btn_text(1) : NULL }; ui_dialog(dl_title, dl_text, bt, dl_n, dl_sel); }
+        if (dl_kind) { const char *bt[3] = { dl_btn_text(0), dl_n > 1 ? dl_btn_text(1) : NULL, dl_n > 2 ? dl_btn_text(2) : NULL }; ui_dialog(dl_title, dl_text, bt, dl_n, dl_sel); }
         if (!ed_open && !ch_open && !bk_open && !md_open && !sn_open && !dl_kind) { if (SDL_GetTicksNS() < toast_until) ui_banner(toast_title, toast_body, -1, 0, 0); else upd_draw(); }
         ui_present();
         SDL_RenderPresent(ren);

@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/utsname.h>
 
 void menu_init(SDL_Window *win) { (void)win; }
 void menu_show(int on) { (void)on; }
@@ -12,7 +13,7 @@ void menu_enable(int id, int on) { (void)id; (void)on; }
 int menu_poll(void) { return 0; }
 
 void menu_open_path(const char *path) {
-    char url[1200]; if (!strncmp(path, "http", 4)) snprintf(url, sizeof url, "%s", path); else snprintf(url, sizeof url, "file://%s", path);
+    char url[2100]; if (!strncmp(path, "http", 4)) snprintf(url, sizeof url, "%s", path); else snprintf(url, sizeof url, "file://%s", path);
     SDL_OpenURL(url);
 }
 void menu_message(SDL_Window *win, const char *title, const char *text) { SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, title, text, win); }
@@ -30,6 +31,7 @@ int menu_pick_file(SDL_Window *win, int save, const char *title, const char *def
     menu_message(win, title, "Put the save file next to the game and name it import.sav (or import.dsv), then try again.");
     return 0;
 }
+void menu_os_version(char *out, size_t n) { struct utsname u; if (uname(&u) == 0) snprintf(out, n, "%.40s %.60s", u.sysname, u.release); else snprintf(out, n, "%s", SDL_GetPlatform()); }
 void menu_relaunch(void) {
     char buf[4096]; FILE *f = fopen("/proc/self/cmdline", "rb"); if (!f) return;
     size_t len = fread(buf, 1, sizeof buf - 1, f); fclose(f); buf[len] = 0;

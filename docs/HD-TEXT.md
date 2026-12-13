@@ -65,3 +65,18 @@ digit cells), the HP / KI / LV numbers of the battle panel and the numbers of th
 them into letters; `draw_mono` is used by the labels only), and the word "TOTAL" (3D texture). Debug: `DBZ_OAMLOG=1` lists the objects shown with the hash and the pixels of each; `DBZ_POLYDUMP=<frame>` counts the harness frame;
 `DBZ_INSTLOG=1` lists the letter instances drawn each frame. Note: a counter that rolls every frame (the result screen) can show a DS pixel for one frame,
 because the picture comes from VRAM, one frame behind the canvas in RAM.
+
+## Letters mixed up with older ones (2026-12-13, issue 5)
+
+Redraws reuse a letter's instance id, so the ids say nothing about the order of drawing any more. Three rules still relied on it:
+
+- **Outline passes** were "the same letter 1 px away within the next 48 ids". A letter at a place where an earlier page had the same letter 1 px beside it counted as a
+  pass and was not drawn ("Mas er"); passes and letter with ids far apart lost each other (thin letter, no outline). The game always draws the passes of a letter one right
+  after the other (checked in the story, menus and battles), so they are now linked while they are drawn (`note_letter`, direction kept in `Inst.mono` bits 4-7).
+- **The background under a letter** (`bef`) was kept only if the pixel's old id was near: otherwise the black outline became the "background" and showed as DS pixels.
+  Now it is kept whenever the pixel still shows the letter that was there.
+- **Tags outlived their letters.** A picture blitted over old text (digits, portraits, the ki gauge) kept the tags where the colours happened to be equal: holes in the shape
+  of the old letters, or a ghost letter on top. A blit that is not a letter, and an icon of the glyph routine, now clear the tags it covers, and a tag whose pixel was
+  overwritten is dropped at the next picture.
+
+The snapshot format is unchanged; links missing in older snapshots are found again when they are loaded.

@@ -13,13 +13,12 @@
 #define CANVAS_BYTES 0x6000                    /* 32 tile columns x 24 tiles x 32 bytes: a 256 x 192 canvas of 4 bit pixels, column-major */
 #define CANVAS_NIB (CANVAS_BYTES * 2)
 #define MAXC 8
-#define PASS_WINDOW_TAG 48                         /* (as PASS_WINDOW below) */
 #define NINST 8192
 #define PEND_W 128                                 /* the widest cell (a label picture) */
 
 unsigned long long rt_frame_no;                 /* set by the test harness (debug logs only) */
 int rt_hd_text;                                 /* set by the front end (settings hd_text) */
-typedef struct { uint32_t id; uint16_t ch; int16_t x, y; uint8_t w, h; uint8_t canvas; uint8_t mono; uint16_t npix; } Inst;   /* mono: a picture digit (blit), fitted to its own pixels */
+typedef struct { uint32_t id; uint16_t ch; int16_t x, y; uint8_t w, h; uint8_t canvas; uint8_t mono; uint16_t npix; } Inst;   /* mono: bit 0 = a label picture (blit), fitted to its own pixels; bits 4-7 = an outline / shadow pass: where its letter is (pass_dir) */
 static uint32_t cbase[MAXC]; static int ncanvas;
 static uint32_t tag[MAXC][CANVAS_NIB];           /* (instance id << 4) | pixel value, 0 = none */
 static uint8_t bef[MAXC][CANVAS_NIB];            /* the canvas pixel before the letter (its background; for the passes of one letter: before the first pass) */
@@ -28,6 +27,24 @@ static struct { int active, canvas, x0, y0, w, h; uint32_t id; uint8_t before[PE
 static struct { uint32_t src, dst, len; } dma[24]; static int ndma;
 #define NATLAS 512
 static struct { uint32_t addr; uint16_t ch; uint8_t w, h; } atlas[NATLAS]; static int natlas; static unsigned atlas_rr;   /* letters drawn into a cache: cell address -> letter */
+
+/* The game draws outlined / shadowed text by drawing the same letter several times 1 px apart (see rt_text_draw), always one right after the other. So the passes are
+   recognised while they are drawn: a letter drawn directly after the same letter 1 px away takes that one as its pass. (Not by the instance ids: those are reused when a
+   text is drawn again, so old and new ones mix and a letter could count as a pass of one that is long gone.) */
+#define MONO_LABEL 1
+static uint32_t run_id[8]; static int nrun;         /* the same letter drawn without another one in between */
+static inline int pass_dir(const Inst *q) { return q->mono >> 4; }                  /* 0 = a letter of its own, else (dy + 1) * 3 + (dx + 1) + 1 of its letter */
+static int same_letter(const Inst *a, const Inst *b) { return a->id != b->id && a->canvas == b->canvas && a->ch == b->ch && a->h == b->h && abs(a->x - b->x) <= 1 && abs(a->y - b->y) <= 1 && (a->x != b->x || a->y != b->y); }
+static void link_pass(Inst *q, const Inst *in) { q->mono = (uint8_t)((q->mono & 15) | ((in->y - q->y + 1) * 3 + (in->x - q->x + 1) + 1) << 4); }
+static int is_pass_of(const Inst *q, const Inst *in) { int d = pass_dir(q) - 1; return d >= 0 && q->id != in->id && q->canvas == in->canvas && q->ch == in->ch && q->h == in->h && q->x + d % 3 - 1 == in->x && q->y + d / 3 - 1 == in->y; }
+static void note_letter(uint32_t id) {
+    Inst *in = &inst[id % NINST]; in->mono &= 15;
+    const Inst *l = nrun ? &inst[run_id[nrun - 1] % NINST] : NULL;
+    if (l && (l->id != run_id[nrun - 1] || l->ch != in->ch || l->canvas != in->canvas || abs(l->x - in->x) > 2 || abs(l->y - in->y) > 2)) nrun = 0;
+    for (int i = 0; i < nrun; i++) { Inst *q = &inst[run_id[i] % NINST]; if (q->id == run_id[i] && same_letter(q, in)) link_pass(q, in); }
+    if (nrun == 8) { memmove(run_id, run_id + 1, sizeof run_id - sizeof run_id[0]); nrun--; }
+    run_id[nrun++] = id;
+}
 
 static int canvas_index(uint32_t base) {
     for (int i = 0; i < ncanvas; i++) if (cbase[i] == base) return i;
@@ -59,12 +76,13 @@ static void flush_pending(void) {
         int x = pend.x0 + xx, y = pend.y0 + yy; if (x < 0 || y < 0 || x >= 256 || y >= 192) continue;
         uint32_t ni = nib_index(x, y); int now = canvas_nib(pend.canvas, ni);
         if (now && now != pend.before[yy * PEND_W + xx]) {
-            uint32_t old = tag[pend.canvas][ni] >> 4, gap = old > pend.id ? old - pend.id : pend.id - old;   /* drawn over a letter drawn just before (an outline pass): keep that one's background */
-            if (!(old && gap <= PASS_WINDOW_TAG && canvas_nib(pend.canvas, ni) != 0 && pend.before[yy * PEND_W + xx] == (tag[pend.canvas][ni] & 15))) bef[pend.canvas][ni] = pend.before[yy * PEND_W + xx];
+            uint32_t old = tag[pend.canvas][ni];             /* drawn over a letter that still shows (an outline pass, a neighbour's outline): the background is that one's */
+            if (!pend.id) { tag[pend.canvas][ni] = 0; continue; }   /* an icon, not a letter */
+            if (!(old >> 4 && pend.before[yy * PEND_W + xx] == (int)(old & 15))) bef[pend.canvas][ni] = pend.before[yy * PEND_W + xx];
             tag[pend.canvas][ni] = pend.id << 4 | (uint32_t)now; }
         if ((tag[pend.canvas][ni] >> 4) == pend.id) own++;
     }
-    inst[pend.id % NINST].npix = (uint16_t)own;          /* the pixels it owns now (a reused instance redrawn after the cell was cleared counts them again, not twice) */
+    if (pend.id) inst[pend.id % NINST].npix = (uint16_t)own;          /* the pixels it owns now (a reused instance redrawn after the cell was cleared counts them again, not twice) */
 }
 
 /* the message parser waits `frames` after each letter (normally one game tick, so one letter per two frames, and the parser only goes on to the next letter once the wait is
@@ -91,14 +109,15 @@ void rt_glyph_hook(Cpu *c) {
         atlas[k].addr = cell; atlas[k].ch = (uint16_t)arg; atlas[k].w = (uint8_t)w; atlas[k].h = (uint8_t)h;
         return;
     }
-    if (!((arg >= 33 && arg <= 126) || (arg >= 0xA1 && arg <= 0xFF))) return;                 /* icons (button pictures) and spaces are not letters: they stay as the game drew them */
+    int letter = (arg >= 33 && arg <= 126) || (arg >= 0xA1 && arg <= 0xFF);                     /* icons (button pictures) and spaces are not letters: they stay as the game drew them */
     if (a9_rd32(d + 4) != 768 || a9_rd32(d + 8) != 4 || (base >> 24) != 2 || w < 1 || h < 1 || w > 16 || h > 16) return;       /* not a text canvas */
     int ci = canvas_index(base); if (ci < 0) return;
     pend.active = 1; pend.canvas = ci; pend.x0 = (int)c->r[2]; pend.y0 = (int)c->r[3]; pend.w = w; pend.h = h;
     for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) { int x = pend.x0 + xx, y = pend.y0 + yy; pend.before[yy * PEND_W + xx] = (x >= 0 && y >= 0 && x < 256 && y < 192) ? (uint8_t)canvas_nib(ci, nib_index(x, y)) : 0; }
-    if ((pend.id = same_shown(ci, pend.x0, pend.y0, w, h, (int)arg))) return;
+    if (!letter) { pend.id = 0; nrun = 0; return; }           /* what it covers is no letter any more */
+    if ((pend.id = same_shown(ci, pend.x0, pend.y0, w, h, (int)arg))) { note_letter(pend.id); return; }
     pend.id = next_id++;
-    Inst *in = &inst[pend.id % NINST]; in->id = pend.id; in->ch = (uint16_t)arg; in->x = (int16_t)pend.x0; in->y = (int16_t)pend.y0; in->w = (uint8_t)w; in->h = (uint8_t)h; in->canvas = (uint8_t)ci; in->mono = 0; in->npix = 0;
+    Inst *in = &inst[pend.id % NINST]; in->id = pend.id; in->ch = (uint16_t)arg; in->x = (int16_t)pend.x0; in->y = (int16_t)pend.y0; in->w = (uint8_t)w; in->h = (uint8_t)h; in->canvas = (uint8_t)ci; in->mono = 0; in->npix = 0; note_letter(pend.id);
 }
 
 /* label pictures (blitted like the digits): known by the hash of their pixels; drawn again as words in the bold font, fitted to the picture's pixels */
@@ -122,18 +141,24 @@ void rt_blit_hook(Cpu *c) {
     if (!rt_hd_text) return;
     flush_pending();
     if (w < 1 || h < 1 || (base >> 24) != 2) return;
+    nrun = 0;
     int ch = k < natlas ? atlas[k].ch : 0, mono = 0, lab;
     for (lab = 0; lab < NLABELS && !(labels[lab].hash == hsh && labels[lab].w == w && labels[lab].h == h); lab++) {}
-    if (lab < NLABELS) { if (w > PEND_W || h > 32) return; ch = LABEL_CH + lab; mono = 1; }
-    else if (w > 16 || h > 16) return;
-    else if (k == natlas) return;                             /* the picture digits (HP / KI / LV numbers, result screen) stay as the game draws them (owner decision) */
-    if (!((ch >= 33 && ch <= 126) || (ch >= 0xA1 && ch <= 0xFF) || ch >= LABEL_CH)) return;
+    if (lab < NLABELS && w <= PEND_W && h <= 32) { ch = LABEL_CH + lab; mono = MONO_LABEL; }
+    if (!mono && (w > 16 || h > 16 || !((ch >= 33 && ch <= 126) || (ch >= 0xA1 && ch <= 0xFF)))) {
+        /* a picture: it stays as the game draws it, also the digits (HP / KI / LV numbers, result screen; owner decision). Its pixels are no letters any more: with the
+           tags of a text that was there before, a digit got holes in the shape of the old letters where the colours happened to be the same */
+        uint32_t sw = a9_rd32(c->r[13] + 8), rb = sw ? sw / 2 : (uint32_t)(w + 1) / 2; int ci = -1; for (int i = 0; i < ncanvas; i++) if (cbase[i] == base) ci = i;
+        if (ci >= 0 && w <= 256 && h <= 192) for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) { int px = x + xx, py = y + yy; if (px < 0 || py < 0 || px >= 256 || py >= 192) continue;
+            uint8_t b = a9_rd8(src + (uint32_t)yy * rb + (uint32_t)(xx >> 1)); if ((xx & 1) ? b >> 4 : b & 15) tag[ci][nib_index(px, py)] = 0; }
+        return;
+    }
     int ci = canvas_index(base); if (ci < 0) return;
     pend.active = 1; pend.canvas = ci; pend.x0 = x; pend.y0 = y; pend.w = w; pend.h = h;
     for (int yy = 0; yy < h; yy++) for (int xx = 0; xx < w; xx++) { int px = x + xx, py = y + yy; pend.before[yy * PEND_W + xx] = (px >= 0 && py >= 0 && px < 256 && py < 192) ? (uint8_t)canvas_nib(ci, nib_index(px, py)) : 0; }
-    if ((pend.id = same_shown(ci, x, y, w, h, ch))) return;
+    if ((pend.id = same_shown(ci, x, y, w, h, ch))) { if (!mono) note_letter(pend.id); return; }
     pend.id = next_id++;
-    Inst *in = &inst[pend.id % NINST]; in->id = pend.id; in->ch = (uint16_t)ch; in->x = (int16_t)x; in->y = (int16_t)y; in->w = (uint8_t)w; in->h = (uint8_t)h; in->canvas = (uint8_t)ci; in->mono = (uint8_t)mono; in->npix = 0;
+    Inst *in = &inst[pend.id % NINST]; in->id = pend.id; in->ch = (uint16_t)ch; in->x = (int16_t)x; in->y = (int16_t)y; in->w = (uint8_t)w; in->h = (uint8_t)h; in->canvas = (uint8_t)ci; in->mono = (uint8_t)mono; in->npix = 0; if (!mono) note_letter(pend.id);
 }
 
 /* the canvas is copied to VRAM by DMA: remember which RAM range goes where, so the 2D renderer can find the canvas behind a layer */
@@ -162,7 +187,8 @@ void rt_text_begin_frame(void) {
     if (!rt_hd_text) return;
     flush_pending();
     static uint16_t valid[NINST]; memset(valid, 0, sizeof valid);
-    for (int c = 0; c < ncanvas; c++) for (uint32_t ni = 0; ni < CANVAS_NIB; ni++) { uint32_t t = tag[c][ni]; if (t && canvas_nib(c, ni) == (int)(t & 15) && inst[(t >> 4) % NINST].id == (t >> 4)) valid[(t >> 4) % NINST]++; }
+    for (int c = 0; c < ncanvas; c++) for (uint32_t ni = 0; ni < CANVAS_NIB; ni++) { uint32_t t = tag[c][ni]; if (!t) continue; if (canvas_nib(c, ni) != (int)(t & 15)) { tag[c][ni] = 0; continue; }   /* overwritten: no letter's pixel any more, also when the same value comes back later */
+        if (inst[(t >> 4) % NINST].id == (t >> 4)) valid[(t >> 4) % NINST]++; }
     for (int i = 0; i < NINST; i++) live[i] = inst[i].npix && valid[i] * 10 >= inst[i].npix * 7;
     memset(cover, 0, sizeof cover);
     for (int i = 0; i < NINST; i++) if (live[i]) { const Inst *q = &inst[i]; for (int yy = -1; yy <= q->h; yy++) for (int xx = -1; xx <= q->w; xx++) { int x = q->x + xx, y = q->y + yy;   /* 1 px around: the outline passes of the letter */ if (x >= 0 && y >= 0 && x < 256 && y < 192) cover[q->canvas][nib_index(x, y)] = 1; } }
@@ -175,6 +201,11 @@ void text_snap(Snap *s) {
     SNAP_OK(s, ncanvas >= 0 && ncanvas <= MAXC && ndma >= 0 && ndma <= 24 && natlas >= 0 && natlas <= NATLAS);
     SNAP_OK(s, !pend.active || (pend.canvas >= 0 && pend.canvas < MAXC && pend.w >= 0 && pend.w <= PEND_W && pend.h >= 0 && pend.h <= 32));
     for (int i = 0; i < NINST; i++) SNAP_OK(s, inst[i].canvas < MAXC);
+    if (s->loading) {                              /* one made before 0.6.3 has no pass links (Inst.mono bits 4-7): found again from the order of the ids, which a first drawing gives out one by one */
+        nrun = 0; int linked = 0; for (int i = 0; i < NINST; i++) linked |= pass_dir(&inst[i]);
+        if (!linked) for (uint32_t id = next_id > NINST ? next_id - NINST : 1; id < next_id; id++) { const Inst *q = &inst[id % NINST]; if (q->id == id && q->canvas < MAXC && !q->mono) note_letter(id); else nrun = 0; }
+        nrun = 0;
+    }
 }
 
 /* ---- fonts ---- */
@@ -187,6 +218,7 @@ void rt_text_set_datadir(const char *dir) {
     snprintf(p, sizeof p, "%s/data/latin0.fnt", dir); if ((f = fopen(p, "rb"))) { size_t n = fread(wtab0, 1, sizeof wtab0, f); fclose(f); wtab_ok = n == sizeof wtab0; }
     snprintf(p, sizeof p, "%s/data/latin1.fnt", dir); if ((f = fopen(p, "rb"))) { size_t n = fread(wtab1, 1, sizeof wtab1, f); fclose(f); wtab_ok &= n == sizeof wtab1; }
 }
+static const char *font_used = "none";
 static int load_font(void) {
     if (font_state) return font_state > 0;
     font_state = -1;
@@ -198,23 +230,18 @@ static int load_font(void) {
         if (sz < 1000 || sz > 40 * 1024 * 1024) { fclose(f); continue; }
         font_data = malloc((size_t)sz); if (!font_data || fread(font_data, 1, (size_t)sz, f) != (size_t)sz) { fclose(f); free(font_data); font_data = NULL; continue; }
         fclose(f);
-        if (stbtt_InitFont(&font, font_data, stbtt_GetFontOffsetForIndex(font_data, 0))) { font_state = 1; return 1; }       /* only trusted system fonts are loaded (stb_truetype does no range checks) */
+        if (stbtt_InitFont(&font, font_data, stbtt_GetFontOffsetForIndex(font_data, 0))) { font_state = 1; font_used = p; return 1; }       /* only trusted system fonts are loaded (stb_truetype does no range checks) */
         free(font_data); font_data = NULL;
     }
     return 0;
 }
 
+const char *rt_text_font_path(void) { load_font(); return font_used; }      /* for the bug report */
+
 /* The game draws outlined / shadowed text by drawing the same letter several times 1 px apart (the name in the battle panel: up, left, right, down in
    the outline colour, then the fill in the middle). Each pass is a glyph instance; drawn one by one at hi-res they gave stacked copies and stray dots
-   (the dot of an "i" left and right of it). So: an instance with a later instance of the same letter at most 1 px away is a pass of that later one;
-   the last one is the letter, the earlier passes become one outline (3 or more directions) or a shadow (1 or 2) around the TrueType glyph. */
-#define PASS_WINDOW 48                              /* the passes of one letter are drawn close together */
-static int same_letter(const Inst *a, const Inst *b) { return a->id != b->id && a->canvas == b->canvas && a->ch == b->ch && a->h == b->h && abs(a->x - b->x) <= 1 && abs(a->y - b->y) <= 1 && (a->x != b->x || a->y != b->y); }
-static int is_pass(uint32_t id) {                   /* drawn again (on top) 1 px away right after */
-    const Inst *in = &inst[id % NINST];
-    for (uint32_t j = id + 1; j < next_id && j <= id + PASS_WINDOW; j++) { const Inst *q = &inst[j % NINST]; if (q->id == j && same_letter(in, q)) return 1; }
-    return 0;
-}
+   (the dot of an "i" left and right of it). So: the last one drawn is the letter, the earlier passes (linked by note_letter) become one outline (3 or more
+   directions) or a shadow (1 or 2) around the TrueType glyph. */
 /* colour of the pixels that still carry one of these tags (most frequent), from the picture with the letters; -1 if none */
 static int64_t tagged_colour(int c, const uint32_t *ids, int nids, int x0, int y0, int w, int h, const uint32_t *with_text, int hofs, int vofs) {
     uint32_t cols[64]; int cnt[64], n = 0;
@@ -402,19 +429,21 @@ int rt_text_label_texture(const char *txt, float slant, int w, int h, int S, con
 void rt_text_draw(int c, uint32_t *hr, int S, const uint32_t *with_text, const uint32_t *without_text, int hofs, int vofs) {
     if (c < 0 || c >= ncanvas || !load_font()) return;
     int W = 256 * S, H = 192 * S;
+    static uint32_t passes[NINST]; int npasses = 0; for (int i = 0; i < NINST; i++) if (inst[i].id && inst[i].canvas == c && pass_dir(&inst[i])) passes[npasses++] = inst[i].id;
     for (uint32_t id = 1; id < next_id; id++) {              /* oldest first; ids are consecutive, the table keeps the last NINST */
         if (next_id - id > NINST) continue;
         Inst *in = &inst[id % NINST]; if (in->id != id || in->canvas != c || !live[id % NINST]) continue;
-        { static int il = -1; if (il < 0) il = getenv("DBZ_INSTLOG") != NULL; if (il) fprintf(stderr, "[inst] rf %llu id %u ch %u x %d y %d w %d h %d npix %u mono %d pass %d\n", rt_frame_no, id, in->ch, in->x, in->y, in->w, in->h, in->npix, in->mono, is_pass(id)); }
-        if (is_pass(id)) continue;                            /* an outline / shadow pass: drawn with its letter */
-        if (in->mono) { draw_mono(in, id, hr, S, with_text, hofs, vofs); continue; }
+        { static int il = -1; if (il < 0) il = getenv("DBZ_INSTLOG") != NULL; if (il) fprintf(stderr, "[inst] rf %llu id %u ch %u x %d y %d w %d h %d npix %u mono %d pass %d\n", rt_frame_no, id, in->ch, in->x, in->y, in->w, in->h, in->npix, in->mono & MONO_LABEL, pass_dir(in)); }
+        if (pass_dir(in)) continue;                            /* an outline / shadow pass: drawn with its letter */
+        if (in->mono & MONO_LABEL) { draw_mono(in, id, hr, S, with_text, hofs, vofs); continue; }
         int sx0 = in->x - hofs, sy0 = in->y - vofs;
-        /* the passes of this letter drawn just before it: their offsets and ids */
-        uint32_t pid[8]; int pdx[8], pdy[8], np = 0;
-        for (uint32_t j = id > PASS_WINDOW ? id - PASS_WINDOW : 1; j < id && np < 8; j++) {
-            const Inst *q = &inst[j % NINST]; if (q->id != j || !same_letter(in, q)) continue;
+        /* the passes of this letter: their directions, and ids for the colour (a pass of an earlier drawing at the same place owns no pixels any more) */
+        uint32_t pid[16]; int pdx[8], pdy[8], np = 0, npid = 0;
+        for (int i = 0; i < npasses; i++) {
+            const Inst *q = &inst[passes[i] % NINST]; if (!is_pass_of(q, in)) continue;
             int dx = q->x - in->x, dy = q->y - in->y, k; for (k = 0; k < np && (pdx[k] != dx || pdy[k] != dy); k++) {}
-            if (k == np) { pdx[np] = dx; pdy[np] = dy; pid[np++] = j; } else pid[k] = j;
+            if (k == np && np < 8) { pdx[np] = dx; pdy[np++] = dy; }
+            if (npid < 16) pid[npid++] = q->id;
         }
         /* colour: the pixels the letter itself still owns; otherwise the pixel of its cell that differs most from the picture without the letters */
         uint32_t col = 0xFFFFFF; int64_t tc = tagged_colour(c, &id, 1, in->x, in->y, in->w, in->h, with_text, hofs, vofs);
@@ -428,7 +457,7 @@ void rt_text_draw(int c, uint32_t *hr, int S, const uint32_t *with_text, const u
             }
             if (best < 0) continue;
         }
-        int64_t oc = np ? tagged_colour(c, pid, np, in->x - 1, in->y - 1, in->w + 2, in->h + 2, with_text, hofs, vofs) : -1;
+        int64_t oc = np ? tagged_colour(c, pid, npid, in->x - 1, in->y - 1, in->w + 2, in->h + 2, with_text, hofs, vofs) : -1;
         /* the game's advance for this letter, to keep its spacing */
         int adv = 0; if (wtab_ok && in->ch < 256) adv = in->h >= 12 ? wtab0[in->ch] : in->h == 10 ? wtab1[in->ch] : 0;
         int cp = in->ch; if (cp == 32 || cp < 32) continue;

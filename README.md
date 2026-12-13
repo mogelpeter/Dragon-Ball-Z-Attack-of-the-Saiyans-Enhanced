@@ -80,7 +80,7 @@ If Windows says **"Windows protected your PC"** when you start `Install.bat`: cl
 | F5 / F7 | Take a snapshot / load it again (save states, see below) |
 | Shift+F5 | All snapshots, with a picture of each |
 | Ctrl+F5 / F6 / Ctrl+F7 | Next language (EU) / check for updates / join the Discord (also in the Game and Help menus) |
-| F10 | Report a bug (collects screenshot, settings and a save copy and opens a filled-in GitHub issue) |
+| F10 | Report a bug: makes one `.zip` (picture of both screens, snapshot of the running game, save, settings, facts about the PC) and opens Discord or a GitHub issue to drop it into. Nothing is sent by itself |
 | F1 | Controls editor (keyboard and gamepad) |
 
 **Snapshots** (save states, as in melonDS or DeSmuME): F5 puts the game as it is right now, at any moment, into a snapshot, F7 brings it back exactly as it was. *Game > Snapshots > All snapshots...* (Shift+F5) has 8 slots with a picture of each, 3 automatic ones (one every 5 minutes of play, *Automatic snapshot every 5 minutes* turns it off) and *Undo load* (the game as it was before the last load). A snapshot never changes your save file: after loading one you can save at a save point as usual and the save is written over the one you have now, valid. Snapshots belong to the save slot and keep working after an update (from version 0.6.0 on; should a later version have to change their format, older ones are refused, not loaded wrong); they are in `snapshots/` in the game folder.

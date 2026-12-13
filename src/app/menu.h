@@ -31,5 +31,6 @@ void menu_open_path(const char *path);              /* opens a folder or file wi
 int menu_pick_file(SDL_Window *win, int save, const char *title, const char *def_name, char *out, size_t n);   /* native open/save dialog for .sav files: 1 = chosen */
 int menu_http_get(const char *host, const char *path, char *out, size_t n);   /* HTTPS GET with short timeouts: 1 = got a 200 reply (body in out) */
 void menu_message(SDL_Window *win, const char *title, const char *text);
+void menu_os_version(char *out, size_t n);          /* name and build of the operating system (bug report) */
 void menu_relaunch(void);                           /* start this program again (used by Reset) */
 int menu_confirm(SDL_Window *win, const char *title, const char *text);   /* dark-free Yes/No box: 1 = yes */
