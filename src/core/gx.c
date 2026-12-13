@@ -279,8 +279,8 @@ static void raster_tri(const Poly *p, const SV *a, const SV *b, const SV *c, int
     int minx = (int)floor(fmin(a->x, fmin(b->x, c->x))), maxx = (int)ceil(fmax(a->x, fmax(b->x, c->x)));
     int miny = (int)floor(fmin(a->y, fmin(b->y, c->y))), maxy = (int)ceil(fmax(a->y, fmax(b->y, c->y)));
     if (minx < 0) minx = 0; if (miny < 0) miny = 0; if (maxx > RW - 1) maxx = RW - 1; if (miny < y_lo) miny = y_lo; if (maxy > y_hi - 1) maxy = y_hi - 1;
-    int alpha_p = (p->attr >> 16) & 31, mode = (p->attr >> 4) & 3, depth_eq = (p->attr >> 14) & 1, wire = alpha_p == 0;
-    if (wire) alpha_p = 31;
+    int alpha_p = (p->attr >> 16) & 31, mode = (p->attr >> 4) & 3, depth_eq = (p->attr >> 14) & 1;
+    if (alpha_p == 0) alpha_p = 31;                          /* wire-frame: its lines (add_line) are solid */
     int use_tex = tex_on && ((p->texparam >> 26) & 7) != 0;
     int sw = 8 << ((p->texparam >> 20) & 7), th = 8 << ((p->texparam >> 23) & 7);
     int rs = (p->texparam >> 16) & 1, rt = (p->texparam >> 17) & 1, fs = (p->texparam >> 18) & 1, ft = (p->texparam >> 19) & 1;
@@ -374,6 +374,23 @@ static void band_job(int band, void *arg) {                     /* every band se
     for (int i = y0 * RW; i < y1 * RW; i++) { fbuf[i] = clear_col; zbuf[i] = clear_z; }      /* clearing the band is part of its job */
     for (int i = 0; i < ntri; i++) raster_tri(tris[i].p, &tris[i].a, &tris[i].b, &tris[i].c, tris[i].front, tri_tex_on, tri_blend_on, tris[i].tce, tris[i].hi, y0, y1);
 }
+static void add_tri(const Poly *p, const SV *a, const SV *b, const SV *c, int front, TexCache *tce, const uint32_t *hi) {
+    if (ntri == captri) { captri = captri ? captri * 2 : 1024; tris = realloc(tris, sizeof(Tri) * captri); }
+    Tri *t = &tris[ntri++]; t->p = p; t->a = *a; t->b = *b; t->c = *c; t->front = front; t->tce = tce; t->hi = hi;
+}
+/* An edge of a wire-frame polygon: a line one DS dot thick (cur_scale pixels), both end dots included, as two triangles. The strip is one dot wide across the
+   line's longer direction, so at 1x every column (or row) gets exactly one pixel. a == b gives a single dot. */
+static void add_line(const Poly *p, SV a, SV b, int front, TexCache *tce, const uint32_t *hi) {
+    const double w = cur_scale, nudge = 1e-4;                /* vertices sit on whole dots: keeps the strip's edges off the pixel centres */
+    int steep = fabs(b.y - a.y) > fabs(b.x - a.x);
+    if (steep ? b.y < a.y : b.x < a.x) { SV t = a; a = b; b = t; }
+    double len = steep ? b.y - a.y : b.x - a.x, ext = len > 1e-9 ? (steep ? b.x - a.x : b.y - a.y) / len * w * 0.5 : 0;     /* half a dot further at both ends */
+    SV q[4] = { a, b, b, a };                                /* a and b are the dots' top left corners */
+    if (steep) { q[0].x -= ext; q[1].x += ext; q[2].x += ext + w; q[3].x += w - ext; q[1].y += w; q[2].y += w; }
+    else { q[0].y -= ext; q[1].y += ext; q[2].y += ext + w; q[3].y += w - ext; q[1].x += w; q[2].x += w; }
+    for (int k = 0; k < 4; k++) { q[k].x += nudge; q[k].y += nudge; }
+    add_tri(p, &q[0], &q[1], &q[2], front, tce, hi); add_tri(p, &q[0], &q[2], &q[3], front, tce, hi);
+}
 static void render_pass(int S) {
     set_pass(S);
     uint32_t cc = *(uint32_t *)(g_io + 0x350), cd = *(uint16_t *)(g_io + 0x354) & 0x7FFF;
@@ -382,7 +399,7 @@ static void render_pass(int S) {
     ntri = 0; clear_col = bg; clear_z = cd / 32767.0f;
     uint32_t d3 = *(uint32_t *)(g_io + 0x60); int tex_on = d3 & 1, blend_on = (d3 >> 3) & 1;
     for (int pass = 0; pass < 2; pass++) for (int i = 0; i < rnpoly; i++) {
-        Poly *p = &rpolys[i]; int alpha = (p->attr >> 16) & 31, trans = alpha > 0 && alpha < 31;
+        Poly *p = &rpolys[i]; int alpha = (p->attr >> 16) & 31, trans = alpha > 0 && alpha < 31, wire = alpha == 0;
         if (trans != pass) continue;
         Clip c; c.n = p->n; memcpy(c.v, p->v, p->n * sizeof(Vtx));
         clip_plane(&c, 2, 0); if (c.n < 3) continue;
@@ -398,7 +415,8 @@ static void render_pass(int S) {
         }
         double area = 0; for (int k = 0; k < c.n; k++) { const SV *a = &s[k], *b = &s[(k + 1) % c.n]; area += a->x * b->y - b->x * a->y; }
         int front = area < 0;                                    /* y is flipped: CCW in NDC is negative here */
-        if (front ? !((p->attr >> 7) & 1) : !((p->attr >> 6) & 1)) continue;
+        if (wire && fabs(area) < 1e-6) {}                        /* a line segment (a vertex twice) has no front or back: always drawn */
+        else if (front ? !((p->attr >> 7) & 1) : !((p->attr >> 6) & 1)) continue;
         { static long want = -2; if (want == -2) want = getenv("DBZ_POLYDUMP") ? atol(getenv("DBZ_POLYDUMP")) : -1;
           extern unsigned long long rt_frame_no; static long dumped_frame = -1; if (S == 1 && want >= 0 && (long)rt_frame_no >= want && (dumped_frame < 0 || dumped_frame == gx_frames)) { dumped_frame = gx_frames; double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (int k = 0; k < c.n; k++) { if (s[k].x < x0) x0 = s[k].x; if (s[k].x > x1) x1 = s[k].x; if (s[k].y < y0) y0 = s[k].y; if (s[k].y > y1) y1 = s[k].y; }
             if (getenv("DBZ_TEXDUMP") && ((p->texparam >> 26) & 7)) { int tw = 8 << ((p->texparam >> 20) & 7), th = 8 << ((p->texparam >> 23) & 7); char fn[200]; snprintf(fn, sizeof fn, "dev/out/tex_%08X_%X.ppm", p->texparam, p->pltt);
@@ -406,10 +424,8 @@ static void render_pass(int S) {
             fprintf(stderr, "[poly] #%d n%d attr %08X (alpha %d mode %d) tex %08X fmt %d %dx%d pltt %X bbox %.0f,%.0f-%.0f,%.0f z %.3f col %.2f,%.2f,%.2f\n", i, c.n, p->attr, (p->attr >> 16) & 31, (p->attr >> 4) & 3, p->texparam, (p->texparam >> 26) & 7, 8 << ((p->texparam >> 20) & 7), 8 << ((p->texparam >> 23) & 7), p->pltt, x0, y0, x1, y1, s[0].z, s[0].r / s[0].iw, s[0].g / s[0].iw, s[0].b / s[0].iw); } }
         TexCache *tce = tex_on && ((p->texparam >> 26) & 7) ? tcache_get(p) : NULL;
         const uint32_t *hi = tex_on && ((p->texparam >> 26) & 7) && S > 1 ? hires_word(p, S) : NULL;
-        for (int k = 1; k + 1 < c.n; k++) {
-            if (ntri == captri) { captri = captri ? captri * 2 : 1024; tris = realloc(tris, sizeof(Tri) * captri); }
-            Tri *t = &tris[ntri++]; t->p = p; t->a = s[0]; t->b = s[k]; t->c = s[k + 1]; t->front = front; t->tce = tce; t->hi = hi;
-        }
+        if (wire) { for (int k = 0; k < c.n; k++) add_line(p, s[k], s[(k + 1) % c.n], front, tce, hi); continue; }      /* alpha 0: only the edges, the inside stays empty */
+        for (int k = 1; k + 1 < c.n; k++) add_tri(p, &s[0], &s[k], &s[k + 1], front, tce, hi);
     }
     tri_tex_on = tex_on; tri_blend_on = blend_on;
     rt_par_run(band_job, NULL, GX_BANDS);
