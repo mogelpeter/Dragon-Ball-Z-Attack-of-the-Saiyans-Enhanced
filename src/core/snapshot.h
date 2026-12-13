@@ -27,7 +27,8 @@ struct CpuCtx; void cpu_snap(Snap *s, struct CpuCtx *x);   /* cpu.c */
 #define SNAP_PREV_H 192
 
 typedef struct {
-    char version[16];           /* the game's version that made it */
+    char version[16];           /* the game's version that made it (to show; other versions can load it too) */
+    int other_format;           /* 1 = its state is in another format than this build's: it cannot be loaded */
     char game[5];               /* BRPP / BRPE */
     int language;               /* the game's language in it */
     uint32_t mods;              /* rt_mods_fingerprint() when it was made (0 = no mods) */
@@ -41,7 +42,7 @@ typedef struct {
 const char *rt_snap_write(const char *path, const char *version, const uint32_t *top, const uint32_t *bottom);
 /* Reads a snapshot's header and preview (not its state). NULL on success. */
 const char *rt_snap_info(const char *path, SnapInfo *info);
-/* Loads a snapshot into the running game (call between two frames). Returns 0 = loaded, 1 = refused / failed (msg says why; the game
+/* Loads a snapshot into the running game (call between two frames). version: this build's, for messages. Returns 0 = loaded, 1 = refused / failed (msg says why; the game
    was not changed), 2 = it was made with other mods than are loaded now (msg says so; call again with force_mods = 1 to load it anyway).
    The game's language becomes the snapshot's (rt_language). The save chip keeps its contents: the game reads it again whenever it saves or lists
    its files (it writes both copies of a file at every save), so saving after a load writes a valid, newest save. */

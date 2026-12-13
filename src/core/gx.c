@@ -410,7 +410,7 @@ static void render_pass(int S) {
             const Vtx *v = &c.v[k]; double iw = 1.0 / v->w;
             double xn = v->x * iw, yn = v->y * iw;
             s[k].x = cur_scale * (rvp_x1 + (xn + 1) * 0.5 * (double)(rvp_x2 - rvp_x1 + 1));
-            s[k].y = cur_scale * (191.0 - (rvp_y1 + (yn + 1) * 0.5 * (double)(rvp_y2 - rvp_y1 + 1)));
+            s[k].y = cur_scale * (192.0 - (rvp_y1 + (yn + 1) * 0.5 * (double)(rvp_y2 - rvp_y1 + 1)));      /* viewport y 0 is the bottom edge of line 191 */
             s[k].z = v->z * iw; s[k].iw = iw; s[k].r = v->r * iw; s[k].g = v->g * iw; s[k].b = v->b * iw; s[k].s = v->s * iw; s[k].t = v->t * iw;
         }
         double area = 0; for (int k = 0; k < c.n; k++) { const SV *a = &s[k], *b = &s[(k + 1) % c.n]; area += a->x * b->y - b->x * a->y; }

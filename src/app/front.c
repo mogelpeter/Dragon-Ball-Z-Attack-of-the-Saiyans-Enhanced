@@ -579,7 +579,7 @@ static void sn_key(SDL_Scancode sc) {
 static void sn_draw(void) {
     static UiRow rows[SN_N]; static char lab[SN_N][120], rt[SN_N][60];
     for (int e = 0; e < SN_N; e++) {
-        int quick = e < SN_SLOTS && e + 1 == g_set.snap_slot, bad = sn_have[e] && strcmp(sn_info[e].version, APP_VERSION);
+        int quick = e < SN_SLOTS && e + 1 == g_set.snap_slot, bad = sn_have[e] && sn_info[e].other_format;
         snprintf(lab[e], sizeof lab[0], "%s%s", sn_name(e), quick ? " (F5)" : "");
         if (sn_have[e]) sn_when_short(e, rt[e], sizeof rt[0]); else snprintf(rt[e], sizeof rt[0], "empty");
         rows[e] = (UiRow){ lab[e], rt[e], 0, -1, 0, !sn_have[e] && e >= SN_SLOTS, bad, quick };
@@ -589,7 +589,7 @@ static void sn_draw(void) {
     else {
         char w[40]; sn_when(sn_sel, w, sizeof w); unsigned long long sec = s->frames * 263ull * 355 * 6 / 33513982ull;
         n += snprintf(note + n, sizeof note - n, "%sTaken %s, %llu:%02llu:%02llu after the game was started.", sn_sel == SN_UNDO ? "The game as it was before the last load. " : sn_sel + 1 == g_set.snap_slot && sn_sel < SN_SLOTS ? "Quick slot (F5 takes, F7 loads). " : "", w, sec / 3600, sec / 60 % 60, sec % 60);
-        if (strcmp(s->version, APP_VERSION)) n += snprintf(note + n, sizeof note - n, "  Made by version %s: only that version can load it.", s->version);
+        if (s->other_format) n += snprintf(note + n, sizeof note - n, "  Made by version %s in another format: this version cannot load it.", s->version);
         else if (s->mods != rt_mods_fingerprint()) n += snprintf(note + n, sizeof note - n, "  Made with other mods than the ones loaded now.");
         if (s->language != rt_language && is_eu()) n += snprintf(note + n, sizeof note - n, "  In %s: loading it switches the game to %s.", lang_name(s->language), lang_name(s->language));
         n += snprintf(note + n, sizeof note - n, "  Loading it never changes your save file.");

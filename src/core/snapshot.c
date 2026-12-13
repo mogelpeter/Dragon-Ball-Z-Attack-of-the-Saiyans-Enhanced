@@ -2,8 +2,9 @@
 
    File: "DBZSNAP\x1A", a fixed header (format, game version, release, cartridge header CRC, language, mods, time, frames, sizes, CRC of the
    state), the preview (128 x 192 RGB), then the state, LZ4-style compressed. The state is a list of parts, each "tag, length, bytes".
-   A snapshot is loaded only if every part has exactly the length this build writes: one from another version or build is refused
-   before anything is changed, never loaded half or wrong. */
+   Which versions of the game can load it: every one with the same SNAP_FORMAT (the version in the header is only shown to the player). As a
+   second check every part must have exactly the length this build writes. A snapshot that fails either is refused before anything is
+   changed, never loaded half or wrong. The header and the preview never change, so the list can show snapshots of any format. */
 #include "snapshot.h"
 #include "machine.h"
 #include "mods.h"
@@ -15,6 +16,9 @@
 __declspec(dllimport) int __stdcall MoveFileExA(const char *from, const char *to, unsigned long flags);
 #endif
 
+/* RULE: goes up by one whenever a *_snap function writes something else than before: a value added, removed, moved or resized, or one that keeps
+   its size but means something else (the length check cannot see that). Not for changes that leave the state alone (drawing, window, sound
+   output): then the players' snapshots from older versions keep loading. 1 = since 0.6.0. */
 #define SNAP_FORMAT 1
 #define HDR_SIZE 80
 
@@ -155,7 +159,7 @@ const char *rt_snap_write(const char *path, const char *version, const uint32_t 
 
 static const char *read_head(FILE *f, uint8_t *h) {
     if (fread(h, 1, HDR_SIZE, f) != HDR_SIZE || memcmp(h, "DBZSNAP\x1A", 8)) return "This is not a snapshot of this game.";
-    if (rd32(h + 8) != SNAP_FORMAT || rd32(h + 72) != SNAP_PREV_W || rd32(h + 76) != SNAP_PREV_H) return "This snapshot was made by another version of the game and cannot be loaded.";
+    if (rd32(h + 72) != SNAP_PREV_W || rd32(h + 76) != SNAP_PREV_H) return "This is not a snapshot of this game.";
     return NULL;
 }
 const char *rt_snap_info(const char *path, SnapInfo *in) {
@@ -163,7 +167,7 @@ const char *rt_snap_info(const char *path, SnapInfo *in) {
     uint8_t h[HDR_SIZE]; const char *e = read_head(f, h);
     if (!e) {
         static uint8_t prev[SNAP_PREV_W * SNAP_PREV_H * 3];
-        memset(in, 0, sizeof *in); memcpy(in->version, h + 12, 15); memcpy(in->game, h + 28, 4);
+        memset(in, 0, sizeof *in); memcpy(in->version, h + 12, 15); in->other_format = rd32(h + 8) != SNAP_FORMAT; memcpy(in->game, h + 28, 4);
         in->language = (int)rd32(h + 36); in->mods = rd32(h + 40); in->when = (int64_t)get64(h + 44); in->frames = get64(h + 52);
         if (fread(prev, 1, sizeof prev, f) == sizeof prev) for (int i = 0; i < SNAP_PREV_W * SNAP_PREV_H; i++) in->preview[i] = 0xFF000000u | prev[i * 3] << 16 | prev[i * 3 + 1] << 8 | prev[i * 3 + 2];
     }
@@ -176,7 +180,7 @@ int rt_snap_load(const char *path, const char *version, int force_mods, char *ms
     FILE *f = fopen(path, "rb"); if (!f) FAIL("The snapshot cannot be opened.");
     const char *e = read_head(f, h); if (e) FAIL("%s", e);
     char ver[16] = { 0 }; memcpy(ver, h + 12, 15);
-    if (strcmp(ver, version ? version : "")) FAIL("This snapshot was made by version %s of the game; this is version %s. A snapshot only works in the version that made it (your game's own save is not affected).", ver[0] ? ver : "?", version);
+    if (rd32(h + 8) != SNAP_FORMAT) FAIL("This snapshot was made by version %s of the game, which keeps snapshots in another format than this version (%s). It cannot be loaded here (your game's own save is not affected).", ver[0] ? ver : "?", version ? version : "?");
     if (memcmp(h + 28, ram + 0x3FFE00 + 0xC, 4) || rd32(h + 32) != cart_crc()) FAIL("This snapshot was made with another release of the game (%.4s).", (const char *)h + 28);
     if (rd32(h + 40) != rt_mods_fingerprint() && !force_mods) {
         snprintf(msg, msg_n, "%s", rd32(h + 40) ? (rt_mods_fingerprint() ? "This snapshot was made with other mods than the ones loaded now." : "This snapshot was made with mods that are not loaded now.")
@@ -191,7 +195,7 @@ int rt_snap_load(const char *path, const char *version, int force_mods, char *ms
     if (!lz_unpack(z, zn, raw, rawn) || crc32b(raw, rawn) != rd32(h + 68)) FAIL("The snapshot file is damaged (its check sum does not match). It was not loaded.");
     run_parts(&cur);                                                         /* this build's layout, to compare with */
     if (cur.err) FAIL("Out of memory.");
-    if (!same_layout(raw, rawn, cur.buf, cur.len)) FAIL("This snapshot was made by another build of the game and cannot be loaded.");
+    if (!same_layout(raw, rawn, cur.buf, cur.len)) FAIL("This snapshot was made by another build of the game (version %s) and cannot be loaded.", ver[0] ? ver : "?");
     Snap s = { 1, raw, rawn, rawn, 0, 0 }; run_parts(&s);                    /* every part has the length it reads; its values are checked while loading */
     if (s.err) {                                                             /* an index out of range: not made by this game. Put the state from before back */
         Snap back = { 1, cur.buf, cur.len, cur.len, 0, 0 }; run_parts(&back);
