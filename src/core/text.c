@@ -36,7 +36,7 @@ static uint32_t run_id[8]; static int nrun;         /* the same letter drawn wit
 static inline int pass_dir(const Inst *q) { return q->mono >> 4; }                  /* 0 = a letter of its own, else (dy + 1) * 3 + (dx + 1) + 1 of its letter */
 static int same_letter(const Inst *a, const Inst *b) { return a->id != b->id && a->canvas == b->canvas && a->ch == b->ch && a->h == b->h && abs(a->x - b->x) <= 1 && abs(a->y - b->y) <= 1 && (a->x != b->x || a->y != b->y); }
 static void link_pass(Inst *q, const Inst *in) { q->mono = (uint8_t)((q->mono & 15) | ((in->y - q->y + 1) * 3 + (in->x - q->x + 1) + 1) << 4); }
-static int is_pass_of(const Inst *q, const Inst *in) { int d = pass_dir(q) - 1; return d >= 0 && q->id != in->id && q->canvas == in->canvas && q->ch == in->ch && q->h == in->h && q->x + d % 3 - 1 == in->x && q->y + d / 3 - 1 == in->y; }
+static int is_pass_of(const Inst *q, const Inst *in) { int d = pass_dir(q) - 1; return d >= 0 && d < 9 && q->id != in->id && q->canvas == in->canvas && q->ch == in->ch && q->h == in->h && q->x + d % 3 - 1 == in->x && q->y + d / 3 - 1 == in->y; }
 static void note_letter(uint32_t id) {
     Inst *in = &inst[id % NINST]; in->mono &= 15;
     const Inst *l = nrun ? &inst[run_id[nrun - 1] % NINST] : NULL;
@@ -200,7 +200,7 @@ void text_snap(Snap *s) {
     SNAP(s, atlas); SNAP(s, natlas); SNAP(s, atlas_rr);
     SNAP_OK(s, ncanvas >= 0 && ncanvas <= MAXC && ndma >= 0 && ndma <= 24 && natlas >= 0 && natlas <= NATLAS);
     SNAP_OK(s, !pend.active || (pend.canvas >= 0 && pend.canvas < MAXC && pend.w >= 0 && pend.w <= PEND_W && pend.h >= 0 && pend.h <= 32));
-    for (int i = 0; i < NINST; i++) SNAP_OK(s, inst[i].canvas < MAXC);
+    for (int i = 0; i < NINST; i++) SNAP_OK(s, inst[i].canvas < MAXC && pass_dir(&inst[i]) <= 9 && (inst[i].mono & 15) <= MONO_LABEL);
     if (s->loading) {                              /* one made before 0.6.3 has no pass links (Inst.mono bits 4-7): found again from the order of the ids, which a first drawing gives out one by one */
         nrun = 0; int linked = 0; for (int i = 0; i < NINST; i++) linked |= pass_dir(&inst[i]);
         if (!linked) for (uint32_t id = next_id > NINST ? next_id - NINST : 1; id < next_id; id++) { const Inst *q = &inst[id % NINST]; if (q->id == id && q->canvas < MAXC && !q->mono) note_letter(id); else nrun = 0; }
