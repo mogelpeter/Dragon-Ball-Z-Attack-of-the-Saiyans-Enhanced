@@ -16,11 +16,11 @@ copy /y target\release\dbzpack.exe %BUILD%\ >nul
 if not exist %BUILD%\obj9 mkdir %BUILD%\obj9
 if not exist %BUILD%\obj7 mkdir %BUILD%\obj7
 if not exist %BUILD%\objc mkdir %BUILD%\objc
-pushd %BUILD%\obj9 && clang -O1 -w -c -I %R%\src\core -I ..\gen %R%\src\core\arm9.c ..\gen\*.c || exit /b 1
+pushd %BUILD%\obj9 && clang -O1 -w -c -I "%R%\src\core" -I ..\gen "%R%\src\core\arm9.c" ..\gen\*.c || exit /b 1
 popd
-pushd %BUILD%\obj7 && clang -O1 -w -c -DCPU7 -I %R%\src\core -I ..\gen7 %R%\src\core\arm7.c ..\gen7\*.c || exit /b 1
+pushd %BUILD%\obj7 && clang -O1 -w -c -DCPU7 -I "%R%\src\core" -I ..\gen7 "%R%\src\core\arm7.c" ..\gen7\*.c || exit /b 1
 popd
-pushd %BUILD%\objc && clang -O2 -w -c -I %R%\src\core %R%\src\core\cpu.c %R%\src\core\machine.c %R%\src\core\render.c %R%\src\core\gx.c %R%\src\core\audio.c %R%\src\core\text.c %R%\src\core\mods.c %R%\src\core\snapshot.c || exit /b 1
+pushd %BUILD%\objc && clang -O2 -w -c -I "%R%\src\core" "%R%\src\core\cpu.c" "%R%\src\core\machine.c" "%R%\src\core\render.c" "%R%\src\core\gx.c" "%R%\src\core\audio.c" "%R%\src\core\text.c" "%R%\src\core\mods.c" "%R%\src\core\snapshot.c" || exit /b 1
 popd
 rem headless test harness (development only, not part of the repository)
 if exist dev\boot.c (
@@ -36,7 +36,7 @@ if "%SDL3_DIR%"=="" set SDL3_DIR=%CD%\deps\sdl3\SDL3-3.4.22
 if not exist "%SDL3_DIR%\include\SDL3\SDL.h" set SDL3_DIR=%USERPROFILE%\source\SDL3\SDL3-3.4.22
 if not exist "%SDL3_DIR%\include\SDL3\SDL.h" ( echo SDL3_DIR not found, skipping dbz.exe & exit /b 0 )
 if not exist %BUILD%\objf mkdir %BUILD%\objf
-pushd %BUILD%\objf && clang -O1 -w -c -I %R%\src\core -I %R%\src\app -I "%SDL3_DIR%\include" %R%\src\app\front.c %R%\src\app\settings.c %R%\src\app\menu_items.c %R%\src\app\menu_win32.c %R%\src\app\cheats.c %R%\src\app\cheats_db.c %R%\src\app\ui.c %R%\src\app\report.c || exit /b 1
+pushd %BUILD%\objf && clang -O1 -w -c -I "%R%\src\core" -I "%R%\src\app" -I "%SDL3_DIR%\include" "%R%\src\app\front.c" "%R%\src\app\settings.c" "%R%\src\app\menu_items.c" "%R%\src\app\menu_win32.c" "%R%\src\app\cheats.c" "%R%\src\app\cheats_db.c" "%R%\src\app\ui.c" "%R%\src\app\report.c" || exit /b 1
 popd
 set RES=
 if exist %EXTRACTED%\icon.ico (
