@@ -6,7 +6,7 @@
 param(
     [Parameter(Mandatory = $true)][ValidateSet('Stage', 'Finish')][string]$Mode,
     [Parameter(Mandatory = $true)][string]$Tag,
-    [string]$Dest = (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)),
+    [string]$Dest = '',
     [string]$GameDir = '',
     [string]$WaitProcess = '',
     [string]$Quiet = ''
@@ -15,6 +15,7 @@ $ErrorActionPreference = 'Stop'
 $env:PSModulePath = "$env:USERPROFILE\Documents\WindowsPowerShell\Modules;$env:ProgramFiles\WindowsPowerShell\Modules;$env:windir\System32\WindowsPowerShell\v1.0\Modules"   # a PowerShell 7 parent leaves a path that Windows PowerShell cannot load its cmdlets from
 $ProgressPreference = 'SilentlyContinue'
 $Repo = 'mogelpeter/Dragon-Ball-Z-Attack-of-the-Saiyans-Enhanced'
+if (-not $Dest) { $Dest = Split-Path -Parent $PSScriptRoot }
 $Dest = [IO.Path]::GetFullPath($Dest)
 if (-not $GameDir) { $GameDir = Join-Path $Dest 'game' }; $GameDir = [IO.Path]::GetFullPath($GameDir)     # where dbz.exe lives: <project>\game when installed, <project>\build in a development tree
 $Upd = Join-Path $Dest 'update'; $Stage = Join-Path $Upd 'stage'

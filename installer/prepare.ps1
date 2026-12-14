@@ -3,11 +3,12 @@
 # Output lines starting with "== " are the progress steps the wizard shows.
 param(
     [Parameter(Mandatory = $true)][string]$Rom,
-    [string]$Dest = (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path))
+    [string]$Dest = ''                         # default: the folder this script's folder is in
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'      # the progress bar makes Invoke-WebRequest very slow in Windows PowerShell
 $ProgressPreference = 'SilentlyContinue'      # the progress bar makes Invoke-WebRequest and Expand-Archive very slow in Windows PowerShell
+if (-not $Dest) { $Dest = Split-Path -Parent $PSScriptRoot }    # not in param(): Windows PowerShell has no script path there with -File
 $Dest = [IO.Path]::GetFullPath($Dest)
 Set-Location $Dest
 
@@ -74,7 +75,6 @@ Write-Output '== Reading your ROM'
 $romDir = Join-Path $Dest 'rom'; New-Item -ItemType Directory -Force -Path $romDir | Out-Null
 $romTarget = Join-Path $romDir 'game.nds'
 if ([IO.Path]::GetFullPath($Rom) -ne [IO.Path]::GetFullPath($romTarget)) {
-    Get-ChildItem -LiteralPath $romDir -Filter *.nds -ErrorAction SilentlyContinue | Remove-Item -Force
     Copy-Item -LiteralPath $Rom -Destination $romTarget -Force
 }
 $sha1 = [Security.Cryptography.SHA1]::Create(); $rf = [IO.File]::OpenRead($romTarget)      # .NET, not Get-FileHash: that cmdlet is missing when the module path is not set (started from the game)
