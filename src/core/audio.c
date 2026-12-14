@@ -106,7 +106,8 @@ void audio_tick(void) {
    mixed sound not yet handed to the sound card is dropped on a load */
 void audio_snap(Snap *s) {
     SNAP(s, ch); SNAP(s, acc); if (s->loading) nout = 0;
-    for (int i = 0; i < 16; i++) SNAP_OK(s, ch[i].idx >= 0 && ch[i].idx <= 88 && ch[i].lidx >= 0 && ch[i].lidx <= 88);
+    for (int i = 0; i < 16; i++) SNAP_OK(s, ch[i].idx >= 0 && ch[i].idx <= 88 && ch[i].lidx >= 0 && ch[i].lidx <= 88 && ch[i].phase >= 0 && ch[i].phase < 2);
+    SNAP_OK(s, acc >= 0 && acc < 2);                             /* the mixer loops until both are below 1 */
 }
 
 int audio_drain(int16_t *dst, int max_frames) {                 /* hands over the mixed stereo frames; returns the count */

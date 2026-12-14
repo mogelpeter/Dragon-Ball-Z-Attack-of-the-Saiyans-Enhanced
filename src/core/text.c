@@ -199,6 +199,7 @@ void text_snap(Snap *s) {
     SNAP(s, cbase); SNAP(s, ncanvas); SNAP(s, tag); SNAP(s, bef); SNAP(s, inst); SNAP(s, next_id); SNAP(s, pend); SNAP(s, dma); SNAP(s, ndma);
     SNAP(s, atlas); SNAP(s, natlas); SNAP(s, atlas_rr);
     SNAP_OK(s, ncanvas >= 0 && ncanvas <= MAXC && ndma >= 0 && ndma <= 24 && natlas >= 0 && natlas <= NATLAS);
+    SNAP_OK(s, next_id >= 1 && next_id < 1u << 28);              /* a tag holds 28 bits of it */
     SNAP_OK(s, !pend.active || (pend.canvas >= 0 && pend.canvas < MAXC && pend.w >= 0 && pend.w <= PEND_W && pend.h >= 0 && pend.h <= 32));
     for (int i = 0; i < NINST; i++) SNAP_OK(s, inst[i].canvas < MAXC && pass_dir(&inst[i]) <= 9 && (inst[i].mono & 15) <= MONO_LABEL);
     if (s->loading) {                              /* one made before 0.6.3 has no pass links (Inst.mono bits 4-7): found again from the order of the ids, which a first drawing gives out one by one */
@@ -430,8 +431,7 @@ void rt_text_draw(int c, uint32_t *hr, int S, const uint32_t *with_text, const u
     if (c < 0 || c >= ncanvas || !load_font()) return;
     int W = 256 * S, H = 192 * S;
     static uint32_t passes[NINST]; int npasses = 0; for (int i = 0; i < NINST; i++) if (inst[i].id && inst[i].canvas == c && pass_dir(&inst[i])) passes[npasses++] = inst[i].id;
-    for (uint32_t id = 1; id < next_id; id++) {              /* oldest first; ids are consecutive, the table keeps the last NINST */
-        if (next_id - id > NINST) continue;
+    for (uint32_t id = next_id > NINST ? next_id - NINST : 1; id < next_id; id++) {   /* oldest first; ids are consecutive, the table keeps the last NINST */
         Inst *in = &inst[id % NINST]; if (in->id != id || in->canvas != c || !live[id % NINST]) continue;
         { static int il = -1; if (il < 0) il = getenv("DBZ_INSTLOG") != NULL; if (il) fprintf(stderr, "[inst] rf %llu id %u ch %u x %d y %d w %d h %d npix %u mono %d pass %d\n", rt_frame_no, id, in->ch, in->x, in->y, in->w, in->h, in->npix, in->mono & MONO_LABEL, pass_dir(in)); }
         if (pass_dir(in)) continue;                            /* an outline / shadow pass: drawn with its letter */
