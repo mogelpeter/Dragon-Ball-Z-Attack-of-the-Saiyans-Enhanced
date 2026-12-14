@@ -109,7 +109,7 @@ static uint8_t spi_exchange(int dev, uint8_t in) {
     start:
         if (in & 0x80) {
             int ch = (in >> 4) & 7; uint32_t val = 0;
-            int x12 = touch_down ? 0x200 + touch_x * (0xE00 - 0x200) / 0xC0 : 0, y12 = touch_down ? 0x200 + touch_y * (0xA00 - 0x200) / 0x80 : 0;
+            int x12 = touch_down ? touch_x * 16 : 0, y12 = touch_down ? touch_y * 16 : 0;   /* the calibration above: pixel 32 reads 0x200, 16 a pixel */
             if (ch == 5) val = (uint32_t)x12; else if (ch == 1) val = (uint32_t)y12;
             else if (ch == 3) val = touch_down ? 0x100 : 0; else if (ch == 4) val = touch_down ? 0x800 : 0xFFF; else if (ch == 6) val = 0x800;
             tp_resp[0] = (uint8_t)((val >> 5) & 0x7F); tp_resp[1] = (uint8_t)((val << 3) & 0xF8); tp_n = 2;
@@ -213,7 +213,7 @@ static void io_write(uint32_t a, uint32_t v, int size) {
     if (off == 0x1C0 && size >= 2) {
         uint32_t cnt = v & 0xCF03;
         io7[0x1C0] = (uint8_t)cnt; io7[0x1C1] = (uint8_t)(cnt >> 8);
-        if (!(v & 0x800)) spi_step = 0;
+        if (!(v & 0x8000)) spi_step = 0;                       /* bus off. Without "hold" the chip is let go after the next byte, not now */
         return;
     }
     if (off == 0x1C2) {
