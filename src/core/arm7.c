@@ -122,16 +122,38 @@ static uint8_t spi_exchange(int dev, uint8_t in) {
 /* ---- RTC (bit-banged serial) ---- */
 static uint8_t rtc_regs_wr; static int rtc_bits, rtc_cmd_done, rtc_byte_i, rtc_reg, rtc_read; static uint8_t rtc_cmd, rtc_shift; static uint8_t rtc_tx[8]; static int rtc_tx_len; static int rtc_out_bit;
 static uint8_t bcd(int v) { return (uint8_t)(((v / 10) << 4) | (v % 10)); }
-static void rtc_load(int reg) {
+/* what the clock shows at PC time `host`; NULL for a time the C library has no calendar date for */
+static struct tm *rtc_calendar(time_t host) {
     /* DBZ_RTC=<unix time>: a fixed clock that runs with the emulated time (263 lines a frame, ~59.83 frames a second), so a run with
        the same input is the same every time (the game reads the clock, e.g. at the start of a battle) */
     static int fixed = -1; static long long base;
     if (fixed < 0) { const char *e = getenv("DBZ_RTC"); fixed = e && *e; if (fixed) base = atoll(e); }
-    time_t t = fixed ? (time_t)(base + (long long)(machine_clock / (263ull * 60ull))) : time(NULL);
-    struct tm *tm = fixed ? gmtime(&t) : localtime(&t);
+    if (!fixed) return localtime(&host);
+    time_t t = (time_t)(base + (long long)(machine_clock / (263ull * 60ull)));
+    return gmtime(&t);
+}
+/* the same as the game counts it: seconds since 2000-01-01 (0: before that) */
+static uint32_t rtc_seconds(time_t host) {
+    struct tm *tm = rtc_calendar(host); if (!tm || tm->tm_year < 100) return 0;
+    uint32_t y = (uint32_t)tm->tm_year - 100, days = y * 365 + (y + 3) / 4 + (uint32_t)tm->tm_yday;
+    return days * 86400 + (uint32_t)(tm->tm_hour * 3600 + tm->tm_min * 60 + tm->tm_sec);
+}
+/* The game's play time is "clock now - start time", so a loaded snapshot would count all the time since it was taken: the start time is moved
+   along. `taken` = PC time of the snapshot. Snapshots up to 0.6.3 (old_clock) were made while the time-only read answered 00:00:00: their
+   start time counts from midnight, and their play time is what a save in that session would have written. */
+void arm7_playtime_loaded(int64_t taken, int old_clock) {
+    uint8_t *p = ram + (memcmp(ram + 0x3FFE00 + 0xC, "BRPE", 4) ? 0x09F7DC : 0x09F91C);   /* the start time: EU 0209F7DC, USA 0209F91C */
+    uint32_t start; memcpy(&start, p, 4); if (!start) return;                              /* no game started yet */
+    uint32_t then = rtc_seconds((time_t)taken), now = rtc_seconds(time(NULL)); if (!then || !now) return;
+    start = old_clock ? now - (then - then % 86400 - start) : start + (now - then);
+    memcpy(p, &start, 4);
+}
+static void rtc_load(int reg) {
+    struct tm *tm = rtc_calendar(time(NULL));
     memset(rtc_tx, 0, sizeof rtc_tx); rtc_tx_len = 1;
     if (reg == 2) { rtc_tx[0] = bcd(tm->tm_year % 100); rtc_tx[1] = bcd(tm->tm_mon + 1); rtc_tx[2] = bcd(tm->tm_mday); rtc_tx[3] = bcd(tm->tm_wday); rtc_tx[4] = bcd(tm->tm_hour); rtc_tx[5] = bcd(tm->tm_min); rtc_tx[6] = bcd(tm->tm_sec); rtc_tx_len = 7; }
-    else if (reg == 6) { rtc_tx[0] = bcd(tm->tm_hour); rtc_tx[1] = bcd(tm->tm_min); rtc_tx[2] = bcd(tm->tm_sec); rtc_tx_len = 3; }
+    /* 3 = time only (command 0x67). The game takes its "now" for the play time from it. */
+    else if (reg == 3) { rtc_tx[0] = bcd(tm->tm_hour); rtc_tx[1] = bcd(tm->tm_min); rtc_tx[2] = bcd(tm->tm_sec); rtc_tx_len = 3; }
     else if (reg == 0) { rtc_tx[0] = 0x40; }                    /* status1: 24 hour mode */
 }
 static uint8_t rtc_last;                                         /* the last value written to the RTC register */

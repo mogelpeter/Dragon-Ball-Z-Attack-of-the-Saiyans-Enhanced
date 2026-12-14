@@ -16,6 +16,7 @@ void snap_bytes(Snap *s, void *p, size_t n);
 /* one function per part of the machine (both directions) */
 void machine_snap(Snap *s);     /* machine.c: RAM, IPC, timers, DMA, card, the save chip's bus state (not its contents) */
 void arm9_snap(Snap *s);        /* arm9.c: ARM9 CPU, TCMs, palettes, VRAM, OAM, IO, CP15 */
+void arm7_playtime_loaded(int64_t taken, int old_clock);   /* arm7.c: after a load, the game's play time goes on from the snapshot's */
 void arm7_snap(Snap *s);        /* arm7.c: ARM7 CPU, IO, SPI, firmware, RTC */
 void gx_snap(Snap *s);          /* gx.c: the 3D engine */
 void gx_after_load(void);       /* gx.c: draws the hi-res 3D picture of the loaded state again */

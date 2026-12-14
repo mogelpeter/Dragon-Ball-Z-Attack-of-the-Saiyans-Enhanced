@@ -21,6 +21,7 @@ __declspec(dllimport) int __stdcall MoveFileExA(const char *from, const char *to
    output): then the players' snapshots from older versions keep loading. 1 = since 0.6.0. */
 #define SNAP_FORMAT 1
 #define HDR_SIZE 80
+#define HDR_CLOCK 27         /* the last byte of the version field: 1 = made with a clock that answers the time-only read */
 
 /* ---- the serializer: one function per part, the same code saves and loads ---- */
 void snap_bytes(Snap *s, void *p, size_t n) {
@@ -148,6 +149,7 @@ const char *rt_snap_write(const char *path, const char *version, const uint32_t 
     size_t zn = lz_pack(s.buf, s.len, z);
     uint8_t h[HDR_SIZE] = { 0 }; static uint8_t prev[SNAP_PREV_W * SNAP_PREV_H * 3];
     memcpy(h, "DBZSNAP\x1A", 8); put32(h + 8, SNAP_FORMAT); snprintf((char *)h + 12, 16, "%s", version ? version : "");
+    h[HDR_CLOCK] = 1;                                                        /* (0 in snapshots up to 0.6.3, whose version text ends before it) */
     memcpy(h + 28, ram + 0x3FFE00 + 0xC, 4); put32(h + 32, cart_crc()); put32(h + 36, (uint32_t)rt_language); put32(h + 40, rt_mods_fingerprint());
     put64(h + 44, (uint64_t)(int64_t)time(NULL)); put64(h + 52, machine_clock / 263);
     put32(h + 60, (uint32_t)s.len); put32(h + 64, (uint32_t)zn); put32(h + 68, crc32b(s.buf, s.len)); put32(h + 72, SNAP_PREV_W); put32(h + 76, SNAP_PREV_H);
@@ -203,6 +205,7 @@ int rt_snap_load(const char *path, const char *version, int force_mods, char *ms
     }
     rt_language = (int)rd32(h + 36);
     gx_after_load();
+    arm7_playtime_loaded((int64_t)get64(h + 44), !h[HDR_CLOCK]);
     free(z); free(raw); free(cur.buf);
     msg[0] = 0; return 0;
 #undef FAIL
