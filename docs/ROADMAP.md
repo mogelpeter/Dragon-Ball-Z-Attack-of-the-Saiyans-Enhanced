@@ -8,7 +8,7 @@
 ![In progress](https://img.shields.io/badge/in%20progress-1-b7791f?style=flat-square)
 ![Planned](https://img.shields.io/badge/planned-0-4a5568?style=flat-square)
 
-*Last updated: 2026-12-14*
+*Last updated: 2026-12-20*
 
 </div>
 
@@ -41,6 +41,7 @@
 
 ## Done
 
+- **Sound lag on slow PCs: the 3D resolution adapts** (2026-12-20, issue #7). On a handheld (Rog Ally X) at 4x a Ki blast puts many effect polygons on screen, a frame took longer than 16.7 ms and the sound card ran dry again and again. Now the 3D resolution steps down (never below 2x) while frames take too long and back up after a quiet stretch (10 s, waiting longer after each drop); the chosen setting is the maximum. Built; not verified: on slow hardware (the cause is read from the code, not reproduced), the audio itself.
 - **Touch settings were lost; snapshots after a high note were refused** (2026-12-14). Two faults, up to 0.6.5. The last byte of every SPI transfer was dropped (letting go of the chip was applied when *hold* was cleared, not after the byte that follows), so the console settings the game re-reads from the firmware failed their check and the touch calibration stayed zero in memory; touch positions were also 32 pixels off. A snapshot taken just after a high note had ended was refused as *values this game never makes*. Verified by repeatable tests that fail on the build before. A snapshot made by an older version still carries the empty calibration: after loading one, save in the game, choose *Game > Reset*, then Continue. A tap on the drawn *Menu* button in the field now opens the menu (it did nothing before). Not verified: the other touch screens, a mouse click in the window, the USA release.
 - **Installer: folders with a space in their path** (2026-12-14). The build scripts passed the project's path to the compiler without quotes, so installing into a folder such as `C:\Users\First Last\...` stopped with "no such file or directory". Verified: a full install from the release files into a folder with a space (Windows, European ROM); the Linux script's two lines were checked with a stand-in compiler only.
 - **Snapshots: values the game never makes are refused** (2026-12-14). A crafted snapshot with a correct check sum could still set values that are used as sizes, indexes or loop bounds (data TCM size, 3D vertex counter, sound clock, RTC and SPI counters, HD text letter counter, language): the game could write outside its memory or freeze. Such a file is now refused and the game runs on; the HD text drawing no longer counts from the first letter ever drawn. Verified by repeatable tests that fail on the build before; snapshots from 0.6.1 and 0.6.4 still load and run on with the same memory and pictures.

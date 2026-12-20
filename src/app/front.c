@@ -119,6 +119,9 @@ static void screenshot(void) {
     time_t now = time(NULL); struct tm *tm = localtime(&now); char ts[40]; strftime(ts, sizeof ts, "%Y%m%d-%H%M%S", tm);
     snprintf(path, sizeof path, "%s/dbz-%s.png", dir, ts); screenshot_to(path);
 }
+/* Enhanced: when the PC cannot keep 60 fps at the chosen 3D resolution (many effect polygons, e.g. a Kamehameha, on a handheld) the sound runs dry and
+   stutters. So the resolution steps down (never below 2x) while frames take too long, and back up after a quiet stretch (waiting longer after each drop). */
+static int ar_last, ar_cap, ar_slow, ar_fast, ar_wait = 600;
 static void audio_apply(void) { if (astream) SDL_SetAudioStreamGain(astream, g_set.mute ? 0.0f : g_set.volume / 100.0f); }
 /* The sound card takes audio in blocks at its own pace, the game makes one frame of it (16.7 ms) at a time. With nothing
    queued ahead, every block that was asked for just before a frame arrived came up short: a gap, many times a second.
@@ -1008,12 +1011,15 @@ int main(int argc, char **argv) {
         int idle = paused || ed_open || ch_open || bk_open || md_open || sn_open || dl_kind || (g_set.pause_unfocused && !focused);
         touch_down = mouse && !idle;
         if (idle && !paused) was_idle = 1;
+        Uint64 work_t0 = SDL_GetTicksNS();
         if (!idle) {
             uint16_t ext; host_keys = poll_keys(&ext);
             { static uint16_t mk, me; if (was_idle) { mk = host_keys; me = ext; was_idle = 0; }   /* a key or button still held from a panel (the Enter that closed it) reaches the game only after it is let go */
               mk &= host_keys; me &= ext; host_keys &= (uint16_t)~mk; ext &= (uint16_t)~me; }
             host_ext = ext;
-            gx_scale = g_set.res3d; gx_smooth = 0;  /* smooth textures are switched off for now: the DS look of the sprites is kept */ rt_hd_text = g_set.hd_text;
+            { if (g_set.res3d != ar_last) { ar_last = g_set.res3d; ar_cap = g_set.res3d; ar_slow = ar_fast = 0; ar_wait = 600; }
+              gx_scale = ar_cap < g_set.res3d ? ar_cap : g_set.res3d; }
+            gx_smooth = 0;  /* smooth textures are switched off for now: the DS look of the sprites is kept */ rt_hd_text = g_set.hd_text;
             run_frame(); rt_eeprom_frame(); cheats_apply();
             sn_frame();
             { int l = cheats_language_tick(g_set.language); if (l != g_set.language) { g_set.language = rt_language = l; settings_save(); sync_menu(); } }
@@ -1023,6 +1029,12 @@ int main(int argc, char **argv) {
         }
         audio_pump(idle);
         rt_render_screens(fb[0], fb[1]);
+        if (!idle && !turbo && g_set.res3d > 1) {
+            Uint64 work = SDL_GetTicksNS() - work_t0;
+            if (work > frame_ns * 9 / 10) { ar_slow++; ar_fast = 0; } else if (work < frame_ns * 45 / 100) { ar_fast++; ar_slow = 0; } else { if (ar_slow > 0) ar_slow--; ar_fast = 0; }
+            if (ar_slow >= 20 && ar_cap > 2) { ar_cap = gx_scale > 2 ? gx_scale / 2 : 2; ar_slow = 0; if (ar_wait < 7200) ar_wait *= 2; }
+            else if (ar_fast >= ar_wait && ar_cap < g_set.res3d) { ar_cap *= 2; ar_fast = 0; }
+        }
         for (int i = 0; i < 2; i++) SDL_UpdateTexture(tex[i], NULL, fb[i], 256 * 4);
         SDL_Texture *show[2] = { tex[0], tex[1] };
         for (int sc = 0; sc < 2; sc++) if (rt_hires_has[sc]) {                       /* Enhanced: this screen at hi-res (3D layer and / or HD text) */
