@@ -1,5 +1,6 @@
 # Removes Dragon Ball Z - Attack of the Saiyans Enhanced: shortcuts, the Add/Remove entry and the game folder (saves only if you agree).
 $ErrorActionPreference = 'Continue'
+$env:PSModulePath = "$PSHOME\Modules"          # started from PowerShell 7 or the game, the path names modules this PowerShell cannot load
 Add-Type -AssemblyName System.Windows.Forms
 $Dest = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $App = 'Dragon Ball Z - Attack of the Saiyans Enhanced'; $Short = 'DBZ Enhanced'

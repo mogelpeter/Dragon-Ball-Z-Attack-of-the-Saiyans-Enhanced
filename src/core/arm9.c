@@ -41,23 +41,42 @@ static int64_t vbank_base(int b, int region) {
     default: if (b == 3) return mst == 4 ? 0 : -1; if (b == 8) return mst == 2 ? 0 : -1; return -1;
     }
 }
+/* which bank lies at every 16 KB of a region (the smallest bank): worked out again only when the game changes VRAMCNT */
+static uint8_t *vpage[4][128]; static int vpage_ok;
+static void build_vpage(void) {
+    memset(vpage, 0, sizeof vpage); vpage_ok = 1;
+    for (int r = 0; r < 4; r++) for (int b = 8; b >= 0; b--) {                 /* where banks lie over each other the first one is seen */
+        int64_t base = vbank_base(b, r); if (base < 0) continue;
+        for (uint32_t o = 0; o < vbank[b].size; o += 0x4000) vpage[r][(base + o) >> 14] = vram + vbank[b].flat + o;
+    }
+}
 static uint8_t *vram_ptr(uint32_t a) {
     int region = (a >> 21) & 7; uint32_t off = a & 0x1FFFFF;
     if (region == 4) return off < sizeof vram ? vram + off : vdummy;
-    if (region < 4) for (int b = 0; b < 9; b++) { int64_t base = vbank_base(b, region); if (base >= 0 && off >= base && off < base + vbank[b].size) return vram + vbank[b].flat + (off - base); }
+    if (region < 4) { if (!vpage_ok) build_vpage(); uint8_t *p = vpage[region][off >> 14]; if (p) return p + (off & 0x3FFF); }
     return vdummy;                                               /* unmapped VRAM reads garbage/zero, writes vanish */
 }
 const uint8_t *rt_vram_banks(void) { return vram; }
 static void build_vview(void) {
-    memset(vview, 0, sizeof vview);
-    for (int r = 0; r < 4; r++) for (int b = 0; b < 9; b++) { int64_t base = vbank_base(b, r); if (base >= 0) memcpy(vview + r * 0x200000 + base, vram + vbank[b].flat, vbank[b].size); }
+    static int64_t was[4][9]; static int first = 1; int64_t now[4][9]; if (first) { memset(was, 0xFF, sizeof was); first = 0; }
+    for (int r = 0; r < 4; r++) for (int b = 0; b < 9; b++) now[r][b] = vbank_base(b, r);
+    if (memcmp(was, now, sizeof now)) {                          /* what lay there before is gone (nothing else is ever written into vview) */
+        for (int r = 0; r < 4; r++) for (int b = 0; b < 9; b++) if (was[r][b] >= 0) memset(vview + r * 0x200000 + was[r][b], 0, vbank[b].size);
+        memcpy(was, now, sizeof was);
+    }
+    for (int r = 0; r < 4; r++) for (int b = 0; b < 9; b++) { int64_t base = now[r][b]; if (base >= 0) memcpy(vview + r * 0x200000 + base, vram + vbank[b].flat, vbank[b].size); }
 }
 
-static uint8_t *mem_ptr(uint32_t a) {
+#define HOT static inline __attribute__((always_inline))          /* (this file is compiled with -O1, which inlines nothing by itself) */
+static uint8_t *mem_other(uint32_t a);
+HOT uint8_t *mem_ptr(uint32_t a) {
     if (a - dtcm_base < dtcm_size) return dtcm + (a - dtcm_base);
+    if ((a >> 24) == 2) return ram + (a & 0x3FFFFF);
+    return mem_other(a);
+}
+static uint8_t *mem_other(uint32_t a) {
     switch (a >> 24) {
     case 0x00: case 0x01: return itcm + (a & 0x7FFF);
-    case 0x02: return ram + (a & 0x3FFFFF);
     case 0x03:
         switch (wramcnt & 3) {                                   /* shared WRAM allocation */
         case 0: return swram + (a & 0x7FFF);
@@ -124,10 +143,11 @@ static void io_write(uint32_t a, uint32_t v, int size) {
     if (off == 0x247) { wramcnt = v & 3; return; }
     if (off == 0x214 && size == 4) { uint32_t f; memcpy(&f, io9 + 0x214, 4); f &= ~v; memcpy(io9 + 0x214, &f, 4); return; }
     memcpy(io9 + off, &v, size);
+    if (off >= 0x23D && off < 0x24A) vpage_ok = 0;
     if (off >= 0xB0 && off < 0xE0) dma_write_hook(0, off, size);
 }
 
-uint32_t a9_rd32(uint32_t a) {
+HOT uint32_t rd329(uint32_t a) {
     uint8_t *p = mem_ptr(a);
     if (p) { uint32_t v; memcpy(&v, p, 4); return v; }
     if (a == 0x04100000u) return ipc_fifo_recv(0);
@@ -135,48 +155,54 @@ uint32_t a9_rd32(uint32_t a) {
     if ((a >> 24) == 4) return io_read(a, 4);
     unmapped("rd32", a, 0); return 0;
 }
-uint32_t a9_rd16(uint32_t a) {
+HOT uint32_t rd169(uint32_t a) {
     if (watch_lo && a >= watch_lo && a < watch_hi) watch_hit(a);
     uint8_t *p = mem_ptr(a);
     if (p) { uint16_t v; memcpy(&v, p, 2); return v; }
     if ((a >> 24) == 4) return io_read(a, 2);
     unmapped("rd16", a, 0); return 0;
 }
-uint32_t a9_rd8(uint32_t a) {
+HOT uint32_t rd89(uint32_t a) {
     if (watch_lo && a >= watch_lo && a < watch_hi) watch_hit(a);
     uint8_t *p = mem_ptr(a);
     if (p) return *p;
     if ((a >> 24) == 4) return io_read(a, 1);
     unmapped("rd8", a, 0); return 0;
 }
-void a9_wr32(uint32_t a, uint32_t v) {
+HOT void wr329(uint32_t a, uint32_t v) {
     if (vw_hi && a >= vw_lo && a < vw_hi) vw_hit(a, v, 4);
     uint8_t *p = mem_ptr(a);
     if (p) { memcpy(p, &v, 4); return; }
     if ((a >> 24) == 4) { io_write(a, v, 4); return; }
     unmapped("wr32", a, v);
 }
-void a9_wr16(uint32_t a, uint32_t v) {
+HOT void wr169(uint32_t a, uint32_t v) {
     if (vw_hi && a >= vw_lo && a < vw_hi) vw_hit(a, v, 2);
     uint8_t *p = mem_ptr(a);
     if (p) { uint16_t h = (uint16_t)v; memcpy(p, &h, 2); return; }
     if ((a >> 24) == 4) { io_write(a, v & 0xFFFF, 2); return; }
     unmapped("wr16", a, v);
 }
-void a9_wr8(uint32_t a, uint32_t v) {
+HOT void wr89(uint32_t a, uint32_t v) {
     if (vw_hi && a >= vw_lo && a < vw_hi) vw_hit(a, v, 1);
     uint8_t *p = mem_ptr(a);
     if (p) { *p = (uint8_t)v; return; }
     if ((a >> 24) == 4) { io_write(a, v & 0xFF, 1); return; }
     unmapped("wr8", a, v);
 }
+uint32_t a9_rd32(uint32_t a) { return rd329(a); }
+uint32_t a9_rd16(uint32_t a) { return rd169(a); }
+uint32_t a9_rd8(uint32_t a) { return rd89(a); }
+void a9_wr32(uint32_t a, uint32_t v) { wr329(a, v); }
+void a9_wr16(uint32_t a, uint32_t v) { wr169(a, v); }
+void a9_wr8(uint32_t a, uint32_t v) { wr89(a, v); }
 /* the lifted ARM9 code uses these names */
-uint32_t bus_rd32(uint32_t a) { return a9_rd32(a); }
-uint32_t bus_rd16(uint32_t a) { return a9_rd16(a); }
-uint32_t bus_rd8(uint32_t a) { return a9_rd8(a); }
-void bus_wr32(uint32_t a, uint32_t v) { a9_wr32(a, v); }
-void bus_wr16(uint32_t a, uint32_t v) { a9_wr16(a, v); }
-void bus_wr8(uint32_t a, uint32_t v) { a9_wr8(a, v); }
+uint32_t bus_rd32(uint32_t a) { return rd329(a); }
+uint32_t bus_rd16(uint32_t a) { return rd169(a); }
+uint32_t bus_rd8(uint32_t a) { return rd89(a); }
+void bus_wr32(uint32_t a, uint32_t v) { wr329(a, v); }
+void bus_wr16(uint32_t a, uint32_t v) { wr169(a, v); }
+void bus_wr8(uint32_t a, uint32_t v) { wr89(a, v); }
 static const BusFns bus9 = { a9_rd32, a9_rd16, a9_wr32, a9_wr16 };
 
 /* ---- CP15 ---- */
@@ -264,6 +290,7 @@ void arm9_snap(Snap *s) {
     cpu_snap(s, &arm9_ctx);
     SNAP(s, itcm); SNAP(s, dtcm); SNAP(s, pal); SNAP(s, vram); SNAP(s, oam); SNAP(s, io9);
     SNAP(s, dtcm_base); SNAP(s, dtcm_size); SNAP(s, cp15_ctrl); SNAP(s, cp15_dtcm_reg); SNAP(s, cp15_itcm_reg);
+    vpage_ok = 0;
     SNAP_OK(s, dtcm_size <= sizeof dtcm && !(dtcm_size & 511) && !(dtcm_base & 0xFFF));      /* memory accesses are bounded by these */
 }
 

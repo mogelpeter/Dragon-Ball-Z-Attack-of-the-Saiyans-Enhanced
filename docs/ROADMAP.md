@@ -8,7 +8,7 @@
 ![In progress](https://img.shields.io/badge/in%20progress-1-b7791f?style=flat-square)
 ![Planned](https://img.shields.io/badge/planned-0-4a5568?style=flat-square)
 
-*Last updated: 2026-12-20*
+*Last updated: 2026-12-27*
 
 </div>
 
@@ -36,11 +36,15 @@
 | 13 | Installer polish, Linux / Steam Deck | ✅ Done |
 | 13b | Save protection for cheats, in-window panels (cheats, controls, save backups) | ✅ Done |
 | 14 | Testbench: a private test bench for the game (learned from the DQIX one) | ✅ Done |
-| 15 | Mods: add new content to the game (extend it, new characters, ...) | 🔶 In progress (mods folder, file replacing, mod list, picture, text, battle data and sprite tools done; new content open) |
+| 15 | Mods: add new content to the game (extend it, new characters, ...) | 🔶 In progress (files, new files, tables, texts, scripts, sprites and their frames done; new playable characters open) |
 | 16 | Snapshot system (save / load the whole game at any moment) | ✅ Done |
 
 ## Done
 
+- **Mods: new content, tables, texts and scripts** (2026-12-27, step 15). A mod can add files the game does not have (both file tables are built again), change single cells of the battle data (`tables/`, also for all rows and relative such as `*2`), single texts (`texts/`) and functions of the game's scripts (`scripts/`, a small language of our own, translated at the start; `dbzpack script` shows the game's scripts in it). Mods that change the same file add up. Three mods come with the game, turned off: *Developer room*, *Quick training*, *Hard mode*. `dbzpack` also takes the sprites' frames, more tiles, the faces of the dialogue and picture archives. Verified headless on both releases: all 3599 scripts read and written back (154,089 of 154,094 functions identical, the rest are calls the game itself has wrong), the developer room opens, every number of the table mods, all 433 animated sprites and 123 archives out and back. Not verified: playing through with a mod.
+- **Installer: "winget could not install ..."** (2026-12-27). winget reports some successes as errors (restart to finish) and does nothing when only a part of a tool is missing. Now what counts is whether the tool is there; if winget cannot do it, the maker's own installer is used (checked by checksum or signature), and the wizard says in one line why it stopped. Also: started from PowerShell 7, ARM64 and old Windows versions recognised, the Windows SDK checked, downloads tried again, user names and folders with any letters, a dark title bar. Verified: a complete setup into a folder with spaces, umlauts, Japanese letters, `&` and `'`, and the game running from there; the download checks with the real files; winget's error codes with stand-ins.
+- **Installer: a report when setup fails** (2026-12-27). The wizard offers three buttons: look at the report, save it as a file, or report it on GitHub (opens a filled in issue in the browser and the folder with the file to drag into it; nothing is sent by itself). It holds the reason, facts about the PC and the log; user and full name, PC name, folders, ROM name, e-mail and IP addresses and proxy logins are hidden. Verified: made-up names in every form, a real failed setup, all three buttons (what they open was caught, not opened). Windows only.
+- **Faster** (2026-12-27). Memory access of the main CPU and the video memory map cost less: the same pictures and memory at every compared frame, without a speed limit a fight runs about 50 % faster (with HD text and 4x: about 16 %).
 - **Sound lag on slow PCs: the 3D resolution adapts** (2026-12-20, issue #7). On a handheld (Rog Ally X) at 4x a Ki blast puts many effect polygons on screen, a frame took longer than 16.7 ms and the sound card ran dry again and again. Now the 3D resolution steps down (never below 2x) while frames take too long and back up after a quiet stretch (10 s, waiting longer after each drop); the chosen setting is the maximum. Built; not verified: on slow hardware (the cause is read from the code, not reproduced), the audio itself.
 - **Touch settings were lost; snapshots after a high note were refused** (2026-12-14). Two faults, up to 0.6.5. The last byte of every SPI transfer was dropped (letting go of the chip was applied when *hold* was cleared, not after the byte that follows), so the console settings the game re-reads from the firmware failed their check and the touch calibration stayed zero in memory; touch positions were also 32 pixels off. A snapshot taken just after a high note had ended was refused as *values this game never makes*. Verified by repeatable tests that fail on the build before. A snapshot made by an older version still carries the empty calibration: after loading one, save in the game, choose *Game > Reset*, then Continue. A tap on the drawn *Menu* button in the field now opens the menu (it did nothing before). Not verified: the other touch screens, a mouse click in the window, the USA release.
 - **Installer: folders with a space in their path** (2026-12-14). The build scripts passed the project's path to the compiler without quotes, so installing into a folder such as `C:\Users\First Last\...` stopped with "no such file or directory". Verified: a full install from the release files into a folder with a space (Windows, European ROM); the Linux script's two lines were checked with a stand-in compiler only.
@@ -99,7 +103,7 @@
 ## Planned
 
 ### 15. Mods: new content for the game (rest)
-Done: the mods folder, replacing any file of the game, the mod list, load order, release / version check, the picture tool `dbzpack` (PNG <-> dIMG / dIMP / dMAP), script texts (`dbzpack texts`), the battle database with battle / menu texts (`dbzpack bdat`), sprites' tiles and palettes (`.chr` with `dbzpack unpack / pack`) ([MODS.md](MODS.md)). Open: **new** content: new files the game can find (extending its file tables and the data that names them), new texts and battles, and later whole new characters (playable or enemies, with their stats, skills and sprites), which also need hooks in the recompiled code. Tools for the other formats (the sprites' frames / animation data, the dMAP extra data) so a mod does not need a hex editor. Mods never write into the save file directly; content a mod adds must leave a save loadable without the mod.
+Done: everything in [MODS.md](MODS.md): whole and new files, tables, texts, scripts, pictures, sprites with their frames, faces. Open: **new playable characters** (the program knows its six fighters by number: hooks in the recompiled code), tools for the maps' extra data and the sounds. Mods never write into the save file directly; content a mod adds must leave a save loadable without the mod.
 
 ## Not verified yet
 - Panels: gamepad and mouse by hand; restoring a backup from the list (the import behind it is tested, the restart was not clicked); the refused-save message in the window (the refusal itself is tested headless); `ui.c` on Linux.
@@ -111,7 +115,8 @@ Done: the mods folder, replacing any file of the game, the mod list, load order,
 - Cheats in a real fight: **verified 2026-12-09** (max save, same fight, one cheat at a time: XP +2640 plain, x2 +5280, x128 +337920, x4 with AP x16 +10560; AP +120 plain, x8 +960, x128 +15360, x16 +1920; note `dev/out/cheats_boot.ini` keeps cheats between harness runs, delete it first). Still open: that the save before the Radditz fight stays healthy with cheats on (the old report of a corrupted save: the first version ran codes wrongly: after a failed key condition it ran the rest of the code unconditionally, and the per-character load / store codes used wrong addresses; this could not be reproduced headless because the first fight cannot be reached automatically). The Cheats window and the new menu by eye.
 - Enhanced mode in the window by eye (the hi-res picture is only verified by dumped images), 8x speed on slower PCs, the extra detail in 3D battles (the island scene is mostly 2D).
 - Controls editor drawing and rebinding by eye, and a real gamepad (code builds, `controls.ini` round trip checked), folder picker in the wizard, *Reset* menu item.
-- The wizard on a PC without the build tools (winget installs).
+- The wizard on a PC without the build tools (the real installs by winget and by the makers' installers), on ARM64 and on Windows 10; the new setup on Linux.
+- Mods: playing on for longer with *Hard mode* / *Quick training*; a new enemy in a normal play-through.
 
 ## Repository layout
 | Path | What |

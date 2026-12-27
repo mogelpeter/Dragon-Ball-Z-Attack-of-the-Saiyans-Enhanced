@@ -4,6 +4,7 @@
 #include "machine.h"
 #include "cheats.h"
 #include "mods.h"
+#include "builtin_mods.h"
 #include "menu.h"
 #include "settings.h"
 #include "ui.h"
@@ -508,9 +509,31 @@ static void md_toggle(int i) {
     for (int k = 0; k < g_nmods; k++) if (!g_mods[k].enabled && n + strlen(g_mods[k].folder) + 2 < sizeof out) n += (size_t)snprintf(out + n, sizeof out - n, "%s%s", n ? ";" : "", g_mods[k].folder);
     snprintf(g_set.mods_off, sizeof g_set.mods_off, "%s", out); settings_save();
 }
+/* The mods that come with the game are put into the mods folder once, turned off; one the player deletes stays away. */
+static void md_builtin(void) {
+    const int n = (int)(sizeof builtin_mods / sizeof *builtin_mods);
+    for (int i = 0, k; i < n; i = k) {
+        const char *folder = builtin_mods[i].folder; for (k = i; k < n && !strcmp(builtin_mods[k].folder, folder); k++) {}
+        char had[200], me[80], d[900]; snprintf(had, sizeof had, ";%s;", g_set.mods_given); snprintf(me, sizeof me, ";%s;", folder); if (strstr(had, me)) continue;
+        size_t g = strlen(g_set.mods_given), o = strlen(g_set.mods_off); if (g + strlen(folder) + 2 > sizeof g_set.mods_given || o + strlen(folder) + 2 > sizeof g_set.mods_off) continue;
+        snprintf(d, sizeof d, "%s/%s", md_dir, folder); int off = 0;
+        if (SDL_GetPathInfo(d, NULL)) {                                  /* there already: ours when the settings were lost (then off again), else the player's own */
+            char f[1000]; snprintf(f, sizeof f, "%s/mod.ini", d); size_t n1 = 0; char *t = SDL_LoadFile(f, &n1); off = t && n1 == strlen(builtin_mods[i].text) && !memcmp(t, builtin_mods[i].text, n1); SDL_free(t);
+        } else {
+            int ok = 1;
+            for (int j = i; j < k; j++) {
+                char f[1000]; snprintf(f, sizeof f, "%s/%s", d, builtin_mods[j].path); char *q = strrchr(f, '/'); *q = 0; ok &= SDL_CreateDirectory(f); *q = '/'; ok &= SDL_SaveFile(f, builtin_mods[j].text, strlen(builtin_mods[j].text));
+            }
+            off = 1; if (!ok) { fprintf(stderr, "mods: %s cannot be written\n", d); continue; }
+        }
+        char list[sizeof g_set.mods_off + 2]; snprintf(list, sizeof list, ";%s;", g_set.mods_off);
+        if (off && !strstr(list, me)) snprintf(g_set.mods_off + o, sizeof g_set.mods_off - o, "%s%s", o ? ";" : "", folder);
+        snprintf(g_set.mods_given + g, sizeof g_set.mods_given - g, "%s%s", g ? ";" : "", folder); settings_save();
+    }
+}
 static void md_close(void) {
     md_open = 0;
-    int differ = 0; for (int i = 0; i < g_nmods; i++) if ((g_mods[i].enabled && g_mods[i].ok) != g_mods[i].loaded && (g_mods[i].nfiles || g_mods[i].loaded)) differ = 1;
+    int differ = 0; for (int i = 0; i < g_nmods; i++) if ((g_mods[i].enabled && g_mods[i].ok) != g_mods[i].loaded && (g_mods[i].nfiles + g_mods[i].nnew + g_mods[i].nedits || g_mods[i].loaded)) differ = 1;
     if (md_changed && differ) dl_open(DL_MODS, 0, "Mods", "The game loads its files once, at the start. Restart now to use the mods as you set them?\n\nAnything not saved at a save point in the game is lost.", "Restart now", "Later", 0);
     md_changed = 0;
 }
@@ -529,23 +552,24 @@ static void md_draw(void) {
     static UiRow rows[MODS_MAX]; static char lab[MODS_MAX][140], rt[MODS_MAX][60];
     char info[64]; snprintf(info, sizeof info, "%d loaded", rt_mods_active());
     if (!g_nmods) { static UiRow r = { "No mods yet. Put a mod's folder into the mods folder (O opens it) and restart.", NULL, 0, -1, 0, 1, 0, 0 };
-        ui_list("Mods", info, &r, 1, 0, &md_top, "A mod is a folder with a mod.ini and a data folder; its files take the place of the game's files of the same path. Your ROM is never changed.", "O: open the mods folder    Esc / B: close"); return; }
+        ui_list("Mods", info, &r, 1, 0, &md_top, "A mod is a folder with a mod.ini and its files (docs/MODS.md in the project folder says how to make one). Your ROM is never changed.", "O: open the mods folder    Esc / B: close"); return; }
     for (int i = 0; i < g_nmods; i++) {
         ModInfo *m = &g_mods[i];
         snprintf(lab[i], sizeof lab[0], "%s%s%s", m->name, m->version[0] ? "  " : "", m->version);
         int now = m->enabled && m->ok;
         if (!m->ok) snprintf(rt[i], sizeof rt[0], "does not fit");
-        else if (now != m->loaded && m->nfiles) snprintf(rt[i], sizeof rt[0], "after a restart");
-        else if (m->loaded) snprintf(rt[i], sizeof rt[0], m->lost ? "%d file%s, %d taken over" : "%d file%s", m->nfiles, m->nfiles == 1 ? "" : "s", m->lost);
+        else if (now != m->loaded && m->nfiles + m->nnew + m->nedits) snprintf(rt[i], sizeof rt[0], "after a restart");
+        else if (m->loaded) { int f = m->nfiles + m->nnew + m->nedits; snprintf(rt[i], sizeof rt[0], m->problem[0] ? "%d file%s, a problem" : m->lost ? "%d file%s, %d taken over" : "%d file%s", f, f == 1 ? "" : "s", m->lost); }
         else rt[i][0] = 0;
-        rows[i] = (UiRow){ lab[i], rt[i][0] ? rt[i] : NULL, 0, m->ok ? m->enabled : -1, 0, !m->ok, m->ok && (m->lost > 0 || m->problem[0] || m->nnew), 0 };
+        rows[i] = (UiRow){ lab[i], rt[i][0] ? rt[i] : NULL, 0, m->ok ? m->enabled : -1, 0, !m->ok, m->ok && (m->lost > 0 || m->problem[0]), 0 };
     }
     ModInfo *m = &g_mods[md_sel]; static char note[1100]; int n = 0;
     n += snprintf(note + n, sizeof note - n, "%s", m->desc[0] ? m->desc : "(no description)");
     if (m->author[0]) n += snprintf(note + n, sizeof note - n, "  By %s.", m->author);
     if (m->problem[0]) n += snprintf(note + n, sizeof note - n, "  %s", m->problem);
     if (m->lost) n += snprintf(note + n, sizeof note - n, "  %d of its files are changed by a mod later in the load order too (that one wins).", m->lost);
-    if (m->nnew) n += snprintf(note + n, sizeof note - n, "  %d of its files are not files of the game and are left out.", m->nnew);
+    if (m->nnew) n += snprintf(note + n, sizeof note - n, "  %d of its files %s new to the game.", m->nnew, m->nnew == 1 ? "is" : "are");
+    if (m->ncells) n += snprintf(note + n, sizeof note - n, "  %d changes in tables, texts and scripts.", m->ncells);
     ui_list("Mods", info, rows, g_nmods, md_sel, &md_top, note, "Enter / A: on / off    O: open the mods folder    Esc / B: close");
 }
 /* ---- Snapshots (save states, snapshot.h): <game>/snapshots/<save name>/slot1..8, auto1..3 and undo .dbzs. Taken and loaded between two frames,
@@ -900,7 +924,7 @@ int main(int argc, char **argv) {
     rt_card_set_rom(rom);
     snprintf(md_dir, sizeof md_dir, "%smods", base); SDL_CreateDirectory(md_dir);
     { char code[5] = { 0 }; memcpy(code, ram + 0x3FFE00 + 0xC, 4);           /* mods: their files over the ROM's (read once, before the game starts) */
-      if (rt_mods_scan(md_dir, code, APP_VERSION, g_set.mods_off)) rt_mods_apply(rom); }
+      md_builtin(); rt_mods_scan(md_dir, code, APP_VERSION, g_set.mods_off); rt_mods_apply(rom); }
     wramcnt = 3;
     rt_eeprom_init(savepath);
     rt_language = memcmp(ram + 0x3FFE00 + 0xC, "BRPP", 4) ? 1 : g_set.language;     /* only the European release has more than English */

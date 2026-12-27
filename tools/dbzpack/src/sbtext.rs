@@ -30,8 +30,8 @@ pub fn read(d: &[u8]) -> Result<Table, String> {
     Ok(Table { at, tag, strings })
 }
 
-/// A new script with these strings. The table goes back in its place when it fits (the rest of the place is cleared), else at
-/// the end of the file (the header's offset points there; the old bytes stay unused). Nothing else of the file moves.
+/// A new script with these strings. The table stays in its place (what is left of it is cleared); when it gets longer, the
+/// sections behind it move on: every place in a section counts from the section's own start, only the header names them.
 pub fn write(d: &[u8], t: &Table, strings: &[Vec<u8>]) -> Vec<u8> {
     let mut tab = Vec::new();
     tab.extend_from_slice(&t.tag.to_le_bytes());
@@ -41,16 +41,14 @@ pub fn write(d: &[u8], t: &Table, strings: &[Vec<u8>]) -> Vec<u8> {
     for s in strings { tab.extend_from_slice(s); tab.push(0); }
     // the place of the old table: up to the next section that starts after it (or the end of the file)
     let next = (0..6).filter_map(|k| u32at(d, 8 + 4 * k).ok()).filter(|&o| o > t.at).min().unwrap_or(d.len());
-    let mut o = d.to_vec();
-    if tab.len() <= next - t.at {
-        o[t.at..next].fill(0);
-        o[t.at..t.at + tab.len()].copy_from_slice(&tab);
-    } else {
-        while o.len() % 4 != 0 { o.push(0); }
-        let at = o.len() as u32;
-        o[16..20].copy_from_slice(&at.to_le_bytes());
-        o.extend_from_slice(&tab);
-        while o.len() % 4 != 0 { o.push(0); }
+    let room = next - t.at;
+    let grow = if tab.len() <= room { 0 } else { tab.len().div_ceil(4) * 4 - room };
+    tab.resize(room + grow, 0);
+    let mut o = [&d[..t.at], &tab, &d[next..]].concat();
+    if grow > 0 {
+        for k in 0..6 {
+            if let Ok(p) = u32at(d, 8 + 4 * k) { if p > t.at { o[8 + 4 * k..12 + 4 * k].copy_from_slice(&((p + grow) as u32).to_le_bytes()); } }
+        }
     }
     o
 }

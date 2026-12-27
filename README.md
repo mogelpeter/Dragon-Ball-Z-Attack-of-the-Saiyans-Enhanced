@@ -96,13 +96,14 @@ Work in progress. The full list, what is verified and what is next is in the **[
 | Boot, 2D and 3D rendering, input, touch | Working |
 | Audio | Working |
 | Saves (in game, export, import) | Working |
-| Installer, uninstaller | Working |
+| Installer (with a report to share when something fails), uninstaller | Working |
 | Battles, all later chapters | Not tested yet |
 | USA version, cheats (with a message speed cheat), gamepad | Working |
 | Save slots, bug report, update window, language switch (EU) | Working |
 | Widescreen layout | Working |
 | Linux / Steam Deck (`Install.sh`, `Update.sh`) | Builds and runs (tested under WSL), keys instead of a menu bar |
 | Hi-res 3D (Enhanced mode) | Working |
+| Mods: files, battle data, texts, scripts, sprites ([guide](docs/MODS.md)); three come with the game | Working; new playable characters open |
 | HD text (dialogue and labels) | Working; battle messages planned |
 
 ## How it works

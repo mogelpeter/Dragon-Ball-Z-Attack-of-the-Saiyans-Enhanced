@@ -14,4 +14,7 @@ Included third-party code:
 - src/third_party/stb_truetype.h: public domain / MIT (Sean Barrett and contributors), https://github.com/nothings/stb. Both of its alternatives are compatible
   with the GPL.
 
+Knowledge of file formats: how the frames of the sprites (dCHR) and the faces (dBST) are stored was learned from the plugin "DB KAI RPG" of Tinke
+(https://github.com/pleonex/tinke, GPL-3.0). The reader and writer in tools/dbzpack are written anew.
+
 Downloaded by the installer, not part of this repository: SDL3 (zlib license), the Visual Studio C++ build tools, Rust and LLVM.

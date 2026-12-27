@@ -13,6 +13,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $env:PSModulePath = "$env:USERPROFILE\Documents\WindowsPowerShell\Modules;$env:ProgramFiles\WindowsPowerShell\Modules;$env:windir\System32\WindowsPowerShell\v1.0\Modules"   # a PowerShell 7 parent leaves a path that Windows PowerShell cannot load its cmdlets from
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12      # older Windows 10 does not use it by itself
 $ProgressPreference = 'SilentlyContinue'
 $Repo = 'mogelpeter/Dragon-Ball-Z-Attack-of-the-Saiyans-Enhanced'
 if (-not $Dest) { $Dest = Split-Path -Parent $PSScriptRoot }
@@ -65,13 +66,15 @@ try {
         St 'working' 12 'Building (a few minutes, you can keep playing)'
         $steps = @{ 'Checking the build tools' = 15; 'Reading your ROM' = 30; 'Recompiling the game code' = 40; 'Putting the game folder together' = 92; 'Done' = 97 }
         $stagePrep = Join-Path $Stage 'installer\prepare.ps1'
+        $why = ''
         $ErrorActionPreference = 'Continue'                      # cargo writes progress to stderr, which must not abort the script
         & powershell -NoProfile -ExecutionPolicy Bypass -File $stagePrep -Rom (Join-Path $Stage 'rom\game.nds') -Dest $Stage 2>&1 | ForEach-Object {
             $line = "$_"; Add-Content -LiteralPath $Log -Value $line
+            if ($line -match '^!! (.+)$') { $why = $Matches[1] }
             if ($line -match '^== (.+)$') { $k = $Matches[1]; $pct = if ($steps.ContainsKey($k)) { $steps[$k] } else { 50 }; St 'working' $pct $k }
         }
         $ec = $LASTEXITCODE; $ErrorActionPreference = 'Stop'
-        if ($ec -ne 0 -or -not (Test-Path (Join-Path $Stage 'game\dbz.exe'))) { throw 'The new version could not be built (see update\update.log).' }
+        if ($ec -ne 0 -or -not (Test-Path (Join-Path $Stage 'game\dbz.exe'))) { throw "The new version could not be built$(if ($why) { ": $why" }) (see update\update.log)." }
         St 'ready' 100 "Version $ver is ready"
     }
     else {

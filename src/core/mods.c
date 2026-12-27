@@ -1,8 +1,14 @@
-/* Mods: replace files of the game's ROM file system with files from <game>/mods/<folder>/data/, at the card level.
+/* Mods: files from <game>/mods/<folder>/ in the game's ROM file system, at the card level. The ROM is never written.
    The NDS file system has a name table (FNT: folders and names -> file ids) and an allocation table (FAT: per file id the start and end
-   address on the card). A replaced file gets a new place past the end of the ROM file and its FAT entry is changed; card reads of the FAT
-   and of those places are answered from memory. The game sees an ordinary card. GPL-3.0-or-later. */
+   address on the card). A replaced file gets a new place past the end of the ROM file and its FAT entry is changed. The game opens its files by
+   path, so new files work too: both tables are built again with them at a place of their own (TAB_FAT, TAB_FNT) and the cartridge header in RAM
+   names that place. Card reads of the tables and of the mods' files are answered from memory: the game sees an ordinary card.
+   Tables (tables/), texts (texts/) and script changes (scripts/) of all mods are worked into the game's own files one after the other
+   (modtables.c, modscript.c). GPL-3.0-or-later. */
 #include "mods.h"
+#include "modtables.h"
+#include "modscript.h"
+#include "machine.h"
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
@@ -21,48 +27,67 @@ int g_nmods;
 static char mods_dir[700];
 
 /* ---- the ROM's file system ---- */
+/* The rebuilt tables are always at these addresses, also in a run without new files (then they are a copy of the ROM's): a snapshot made with
+   new files and loaded without them still finds its tables. */
+#define TAB_FAT 0x30000000u
+#define TAB_FNT 0x30400000u
+static FILE *rom_f;
 static uint32_t fat_off, fat_size, nfiles_rom;
-static uint8_t *fat;                     /* patched copy of the FAT */
+static uint8_t rom_tab[16];              /* the ROM header's four words about the tables */
+static uint8_t *fat, *fnt; static uint32_t fnt_size;      /* patched copy of the FAT; the ROM's FNT */
+static uint8_t *fat2, *fnt2; static uint32_t fat2_size, fnt2_size;      /* with the mods' new files (else the two above) */
 static char **fpath;                     /* file id -> "btl/res/win.imp" */
+static uint32_t *by_name, nby_name;      /* file ids sorted by path */
 typedef struct { uint32_t addr, size; uint8_t *data; int owner; } Repl;
-static Repl *repl; static int nrepl;     /* one per replaced file id (index = position, file id in repl_id) */
-static uint32_t *repl_id;
+static Repl *repl; static int nrepl;     /* one per replaced file id (index = position, file id in repl_id); after the ROM's ids come the new files */
+static uint32_t *repl_id; static int *repl_at;                        /* file id -> position in repl + 1 */
+typedef struct { char *path; Repl r; uint32_t id; } NewFile;
+static NewFile *newf; static int nnewf;
+static Repl *sorted; static int nsorted; /* everything placed past the ROM, by address (card reads) */
 static int active;
 
 static uint32_t rd32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
+static void wr32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
+static void wr16(uint8_t *p, uint32_t v) { uint16_t h = (uint16_t)v; memcpy(p, &h, 2); }
 
-static void fnt_walk(const uint8_t *fnt, uint32_t fsz, unsigned dir, const char *prefix, int depth) {
-    if (depth > 32 || (dir & 0xFFF) * 8 + 8 > fsz) return;
+static void fnt_walk(unsigned dir, const char *prefix, int depth) {
+    if (depth > 32 || (dir & 0xFFF) * 8 + 8 > fnt_size) return;
     const uint8_t *e = fnt + (dir & 0xFFF) * 8; uint32_t off = rd32(e); unsigned id = rd16(e + 4);
-    while (off < fsz) {
+    while (off < fnt_size) {
         unsigned b = fnt[off++]; if (!b) break;
-        unsigned len = b & 0x7F; if (off + len > fsz) break;
+        unsigned len = b & 0x7F; if (off + len > fnt_size) break;
         char path[512]; snprintf(path, sizeof path, "%s%.*s", prefix, (int)len, (const char *)fnt + off); off += len;
-        if (b & 0x80) { if (off + 2 > fsz) break; unsigned sub = rd16(fnt + off); off += 2; strncat(path, "/", sizeof path - strlen(path) - 1); fnt_walk(fnt, fsz, sub, path, depth + 1); }
+        if (b & 0x80) { if (off + 2 > fnt_size) break; unsigned sub = rd16(fnt + off); off += 2; strncat(path, "/", sizeof path - strlen(path) - 1); fnt_walk(sub, path, depth + 1); }
         else { if (id < nfiles_rom && !fpath[id]) { fpath[id] = malloc(strlen(path) + 1); if (fpath[id]) strcpy(fpath[id], path); } id++; }
     }
 }
+static int by_name_cmp(const void *a, const void *b) { return _stricmp(fpath[*(const uint32_t *)a], fpath[*(const uint32_t *)b]); }
 
-static int fs_read(FILE *rom) {
+static int fs_read(void) {
     if (fat) return 1;
-    uint8_t h[0x50]; fseek(rom, 0, SEEK_SET); if (fread(h, 1, sizeof h, rom) != sizeof h) return 0;
-    uint32_t fnt_off = rd32(h + 0x40), fnt_size = rd32(h + 0x44); fat_off = rd32(h + 0x48); fat_size = rd32(h + 0x4C);
-    if (!fnt_size || !fat_size || fnt_size > 0x400000 || fat_size > 0x100000) return 0;
-    uint8_t *fnt = malloc(fnt_size); fat = malloc(fat_size);
-    if (!fnt || !fat) { free(fnt); free(fat); fat = NULL; return 0; }
-    fseek(rom, (long)fnt_off, SEEK_SET); int ok = fread(fnt, 1, fnt_size, rom) == fnt_size;
-    fseek(rom, (long)fat_off, SEEK_SET); ok &= fread(fat, 1, fat_size, rom) == fat_size;
-    if (!ok) { free(fnt); free(fat); fat = NULL; return 0; }
-    nfiles_rom = fat_size / 8; fpath = calloc(nfiles_rom, sizeof *fpath);
-    if (fpath) fnt_walk(fnt, fnt_size, 0xF000, "", 0);
-    free(fnt); return fpath != NULL;
-}
-static int fs_lookup(const char *path) {
-    for (uint32_t i = 0; i < nfiles_rom; i++) if (fpath[i]) {
-        const char *a = fpath[i], *b = path; while (*a && tolower((unsigned char)*a) == tolower((unsigned char)*b)) a++, b++;   /* Windows folders do not keep the case reliably */
-        if (!*a && !*b) return (int)i;
+    if (!rom_f) return 0;
+    uint8_t h[0x50]; fseek(rom_f, 0, SEEK_SET); if (fread(h, 1, sizeof h, rom_f) != sizeof h) return 0;
+    memcpy(rom_tab, h + 0x40, 16);
+    uint32_t fnt_off = rd32(h + 0x40); fnt_size = rd32(h + 0x44); fat_off = rd32(h + 0x48); fat_size = rd32(h + 0x4C);
+    if (fnt_size < 8 || !fat_size || fnt_size > 0x400000 || fat_size > 0x78000) return 0;      /* file ids end at 0xF000 */
+    fnt = malloc(fnt_size); fat = malloc(fat_size);
+    if (fnt && fat) {
+        fseek(rom_f, (long)fnt_off, SEEK_SET); int ok = fread(fnt, 1, fnt_size, rom_f) == fnt_size;
+        fseek(rom_f, (long)fat_off, SEEK_SET); ok &= fread(fat, 1, fat_size, rom_f) == fat_size;
+        nfiles_rom = fat_size / 8; fpath = calloc(nfiles_rom, sizeof *fpath); by_name = malloc(nfiles_rom * sizeof *by_name); repl_at = calloc(nfiles_rom, sizeof *repl_at);
+        if (ok && fpath && by_name && repl_at) {
+            fnt_walk(0xF000, "", 0); nby_name = 0;
+            for (uint32_t i = 0; i < nfiles_rom; i++) if (fpath[i]) by_name[nby_name++] = i;
+            qsort(by_name, nby_name, sizeof *by_name, by_name_cmp);
+            fat2 = fat; fat2_size = fat_size; fnt2 = fnt; fnt2_size = fnt_size; return 1;
+        }
     }
+    free(fnt); free(fat); fnt = fat = NULL; return 0;
+}
+static int fs_lookup(const char *path) {                             /* Windows folders do not keep the case reliably: it is ignored, as the game does */
+    uint32_t a = 0, b = nby_name;
+    while (a < b) { uint32_t m = (a + b) / 2; int c = _stricmp(path, fpath[by_name[m]]); if (!c) return (int)by_name[m]; if (c < 0) b = m; else a = m + 1; }
     return -1;
 }
 
@@ -167,71 +192,322 @@ int rt_mods_scan(const char *dir, const char *game_code, const char *version, co
 /* ---- applying ---- */
 static uint32_t next_addr; static size_t total_bytes;
 static int cur_mod, cur_load;
-static Repl *repl_for(uint32_t id) { for (int i = 0; i < nrepl; i++) if (repl_id[i] == id) return &repl[i]; return NULL; }
+static void problem(ModInfo *m, const char *what, const char *arg) { if (!m->problem[0]) snprintf(m->problem, sizeof m->problem, "%s%s", what, arg); }
+
+static uint8_t *read_whole(const char *full, size_t max, size_t *n) {      /* + a 0 behind it */
+    FILE *f = fopen(full, "rb"); if (!f) return NULL;
+    fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
+    uint8_t *d = sz < 0 || (size_t)sz > max ? NULL : malloc((size_t)sz + 1);
+    if (d && fread(d, 1, (size_t)sz, f) != (size_t)sz) { free(d); d = NULL; }
+    fclose(f); if (d) { d[sz] = 0; *n = (size_t)sz; } return d;
+}
+static void place(Repl *r, uint8_t *data, size_t sz, int owner) {          /* takes data */
+    if (r->data) { total_bytes -= r->size; free(r->data); }
+    r->data = data; r->size = (uint32_t)sz; r->owner = owner; r->addr = next_addr;
+    next_addr = (next_addr + (uint32_t)sz + 0x1FF) & ~0x1FFu; total_bytes += sz;
+}
+static int replace_file(uint32_t id, uint8_t *data, size_t sz, int owner) {      /* takes data */
+    if (!repl_at[id]) {
+        Repl *nr = realloc(repl, (nrepl + 1) * sizeof *repl); if (nr) repl = nr;
+        uint32_t *ni = realloc(repl_id, (nrepl + 1) * sizeof *repl_id); if (ni) repl_id = ni;
+        if (!nr || !ni) { free(data); return 0; }
+        memset(&repl[nrepl], 0, sizeof *repl); repl_id[nrepl++] = id; repl_at[id] = nrepl;
+    }
+    Repl *r = &repl[repl_at[id] - 1]; place(r, data, sz, owner);
+    wr32(fat + id * 8, r->addr); wr32(fat + id * 8 + 4, r->addr + r->size); return 1;
+}
+static uint8_t *rom_file(uint32_t id, size_t *n) {                         /* a file as it is in the ROM (its place: read before anything is patched) */
+    static uint8_t *fat0; if (!fat0) { if (!(fat0 = malloc(fat_size))) return NULL; fseek(rom_f, (long)rd32(rom_tab + 8), SEEK_SET); if (fread(fat0, 1, fat_size, rom_f) != fat_size) { free(fat0); fat0 = NULL; return NULL; } }
+    uint32_t a = rd32(fat0 + id * 8), e = rd32(fat0 + id * 8 + 4); if (e < a || e - a > 0x2000000) return NULL;
+    uint8_t *d = malloc(e - a + 1); if (!d) return NULL;
+    fseek(rom_f, (long)a, SEEK_SET); if (fread(d, 1, e - a, rom_f) != e - a) { free(d); return NULL; }
+    *n = e - a; return d;
+}
+static const uint8_t *file_now(uint32_t id, size_t *n, uint8_t **tmp) {    /* a file after the mods so far; *tmp is to be freed */
+    *tmp = NULL; if (repl_at[id]) { *n = repl[repl_at[id] - 1].size; return repl[repl_at[id] - 1].data; }
+    return *tmp = rom_file(id, n);
+}
+
+/* The effects of the enemies (ef/esd/peNNN_NNN.esd / .evd) are not files of their own: they lie in one archive, etc/pe.zea. A mod's file of
+   such a name takes its place in there. Archive: u32, u32 count, 8 bytes, then per effect u32 number (first number << 12 | second), u16 place
+   (in 0x100 bytes) and size of the .esd, the same of the packed .evd, u32 unpacked size of the .evd. */
+static int effect_file(const char *rel, uint8_t *data, size_t sz) {        /* 1 = done (data taken), 0 = not such a file, -1 = refused (data taken) */
+    unsigned a, b; char k, low[24]; int e = 0; if (strlen(rel) != 20) return 0;
+    for (int i = 0; i < 21; i++) low[i] = (char)tolower((unsigned char)rel[i]);
+    if (strncmp(low, "ef/esd/pe", 9) || sscanf(low + 9, "%3u_%3u.e%cd%n", &a, &b, &k, &e) != 3 || e != 11) return 0;
+    int id = fs_lookup("etc/pe.zea"); if ((k != 's' && k != 'v') || id < 0) return 0;
+    size_t n; uint8_t *tmp; const uint8_t *z = file_now((uint32_t)id, &n, &tmp); int r = 0;
+    if (z && n >= 16 && rd32(z + 4) <= (n - 16) / 16) for (uint32_t i = 0; i < rd32(z + 4); i++) {
+        if (rd32(z + 16 + 16 * i) != (a << 12 | b)) continue;
+        size_t at = (n + 0xFF) & ~(size_t)0xFF; r = -1;
+        if (sz > 0xFFFF || sz < 4 || at >> 8 > 0xFFFF) break;               /* the archive has 16 bits for a size and a place */
+        uint8_t *nz = calloc(1, at + sz); if (!nz) break;
+        memcpy(nz, z, n); memcpy(nz + at, data, sz); uint8_t *ent = nz + 16 + 16 * i + (k == 's' ? 4 : 8);
+        wr16(ent, (uint32_t)(at >> 8)); wr16(ent + 2, (uint32_t)sz); if (k == 'v') wr32(nz + 16 + 16 * i + 12, rd32(data) >> 8);
+        r = replace_file((uint32_t)id, nz, at + sz, cur_mod) ? 1 : -1; break;
+    }
+    free(tmp); if (r) free(data); return r;
+}
+
+static int good_name(const char *rel) {                                    /* what the name table can hold: ASCII, 127 letters per part */
+    int l = 0; for (; *rel; rel++) { if (*rel == '/') { l = 0; continue; } if ((unsigned char)*rel < 0x20 || (unsigned char)*rel > 0x7E || ++l > 127) return 0; }
+    return 1;
+}
+/* what the game's memory has room for: a map's script 32 KB, a script of a fight 8 KB (some of its own are bigger) */
+static size_t script_room(const char *path, size_t rom_size) { size_t r = !_strnicmp(path, "script/bat/", 11) ? 0x2000 : 0x8000; return rom_size > r ? rom_size : r; }
+static size_t rom_size(int id) { size_t n = 0; if (id >= 0) free(rom_file((uint32_t)id, &n)); return n; }
+static int is_script(const char *path) { size_t l = strlen(path); return l > 10 && !_strnicmp(path, "script/", 7) && !_stricmp(path + l - 3, ".sb"); }
+static int new_file(const char *rel, uint8_t *data, size_t sz) {           /* a file the game does not have; takes data */
+    for (int i = 0; i < nnewf; i++) if (!_stricmp(newf[i].path, rel)) { if (newf[i].r.owner != cur_mod) g_mods[newf[i].r.owner].lost++; place(&newf[i].r, data, sz, cur_mod); return 1; }
+    NewFile *nf = realloc(newf, (nnewf + 1) * sizeof *newf); if (nf) newf = nf;
+    char *pc = malloc(strlen(rel) + 1); if (!nf || !pc) { free(data); free(pc); return 0; }
+    strcpy(pc, rel); memset(&newf[nnewf], 0, sizeof *newf); newf[nnewf].path = pc; place(&newf[nnewf++].r, data, sz, cur_mod); return 1;
+}
 static void add_file(const char *full, const char *rel, void *ud) {
     (void)ud; ModInfo *m = &g_mods[cur_mod];
+    const char *base = strrchr(rel, '/'); base = base ? base + 1 : rel;
+    if (!_stricmp(base, "thumbs.db") || !_stricmp(base, "desktop.ini")) return;       /* Windows' own */
     int id = fs_lookup(rel);
-    if (id < 0) { m->nnew++; return; }
-    m->nfiles++;
-    if (!cur_load) return;
-    FILE *f = fopen(full, "rb"); if (!f) return;
-    fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
-    if (sz < 0 || sz > 0x2000000 || total_bytes + (size_t)sz > 0x20000000u) { fclose(f); if (!m->problem[0]) snprintf(m->problem, sizeof m->problem, "A file is too big: %s", rel); return; }
-    uint8_t *data = malloc(sz ? (size_t)sz : 1); if (!data) { fclose(f); return; }
-    if (fread(data, 1, (size_t)sz, f) != (size_t)sz) { fclose(f); free(data); return; }
-    fclose(f);
-    Repl *r = repl_for((uint32_t)id);
-    if (r) { g_mods[r->owner].lost++; free(r->data); total_bytes -= r->size; }
-    else {
-        Repl *nr = realloc(repl, (nrepl + 1) * sizeof *repl); uint32_t *ni = realloc(repl_id, (nrepl + 1) * sizeof *repl_id);
-        if (!nr || !ni) { free(data); if (nr) repl = nr; if (ni) repl_id = ni; return; }
-        repl = nr; repl_id = ni; r = &repl[nrepl]; repl_id[nrepl++] = (uint32_t)id;
-    }
-    r->addr = next_addr; r->size = (uint32_t)sz; r->data = data; r->owner = cur_mod;
-    next_addr = (next_addr + (uint32_t)sz + 0x1FF) & ~0x1FFu; total_bytes += (size_t)sz;
-    memcpy(fat + id * 8, &r->addr, 4); uint32_t end = r->addr + r->size; memcpy(fat + id * 8 + 4, &end, 4);
+    if (id >= 0) m->nfiles++;
+    if (!cur_load) { if (id < 0) m->nnew++; return; }
+    size_t sz; uint8_t *data = read_whole(full, 0x2000000, &sz);
+    if (!data || total_bytes + sz > 0x20000000u) { free(data); problem(m, "A file cannot be read or is too big: ", rel); return; }
+    if (is_script(rel) && sz > script_room(rel, rom_size(id))) { free(data); problem(m, "The game has no room for a script this big (32 KB, in fights 8 KB): ", rel); return; }
+    if (id >= 0) { if (repl_at[id]) g_mods[repl[repl_at[id] - 1].owner].lost++; replace_file((uint32_t)id, data, sz, cur_mod); return; }
+    int e = effect_file(rel, data, sz); if (e) { m->nfiles++; if (e < 0) problem(m, "This effect is too big (64 KB at most): ", rel); return; }
+    m->nnew++;
+    if (!good_name(rel)) { free(data); problem(m, "The game cannot find a file with this name (only plain letters): ", rel); return; }
+    new_file(rel, data, sz);
 }
+
+/* tables/<table>.tsv: into the battle data of every language; tables/<language>/<table>.tsv: of that language only */
+static const char *const langs[] = { "EN", "FR", "GR", "IT", "SP", "US" };
+#define NLANG 6
+static void add_table(const char *full, const char *rel, void *ud) {
+    (void)ud; ModInfo *m = &g_mods[cur_mod]; size_t l = strlen(rel); if (l < 5 || _stricmp(rel + l - 4, ".tsv")) return;
+    m->nedits++; if (!cur_load) return;
+    const char *base = strrchr(rel, '/'); int only = -1;
+    if (base) { for (int i = 0; i < NLANG; i++) if (strlen(langs[i]) == (size_t)(base - rel) && !_strnicmp(rel, langs[i], (size_t)(base - rel))) only = i; if (only < 0) { problem(m, "Not a language folder (EN, FR, GR, IT, SP, US): tables/", rel); return; } base++; } else base = rel;
+    char table[80]; snprintf(table, sizeof table, "%.*s", (int)(strlen(base) - 4), base);
+    size_t tn; uint8_t *tsv = read_whole(full, 0x400000, &tn); if (!tsv) { problem(m, "Cannot be read: tables/", rel); return; }
+    int ids[NLANG]; Blob o[NLANG];                                         /* the ROM's own files: what a cell is compared with */
+    for (int i = 0; i < NLANG; i++) { char p[64]; snprintf(p, sizeof p, "btl/bdat/%s/bdat.bin", langs[i]); ids[i] = fs_lookup(p); o[i].n = 0; o[i].d = ids[i] < 0 ? NULL : rom_file((uint32_t)ids[i], &o[i].n); }
+    for (int i = 0; i < NLANG; i++) {
+        if (ids[i] < 0 || !o[i].d || (only >= 0 && only != i)) continue;
+        Blob ord[NLANG]; int k = 0; ord[k++] = o[i]; if (only < 0) for (int j = 0; j < NLANG; j++) if (j != i && o[j].d) ord[k++] = o[j];
+        size_t n, nn; uint8_t *tmp; const uint8_t *cur = file_now((uint32_t)ids[i], &n, &tmp); char err[180] = "cannot be read"; int cells = 0;
+        uint8_t *neu = cur ? tab_apply(cur, n, ord, k, langs[i], only >= 0, table, (char *)tsv, tn, &nn, &cells, err, sizeof err) : NULL; free(tmp);
+        if (!neu) { problem(m, "", err); break; }
+        if (cells) replace_file((uint32_t)ids[i], neu, nn, cur_mod); else free(neu);
+        m->ncells += cells;
+    }
+    for (int i = 0; i < NLANG; i++) free((void *)o[i].d);
+    free(tsv);
+}
+
+/* texts/<language>.txt (or texts/<language>/<any name>.txt): "[cf1/c00/c0001_00.sb]" and lines "number = text", as "dbzpack texts" writes them */
+static void flush_texts(ModInfo *m, const char *lang, const char *script, const int *num, char *const *text, int n) {
+    if (!n) return;
+    char p[400]; snprintf(p, sizeof p, "script/%s/%s", lang, script); int id = fs_lookup(p); if (id < 0) { problem(m, "The game has no script ", p); return; }
+    size_t cn, on = 0, nn; uint8_t *tmp, *orig = rom_file((uint32_t)id, &on); const uint8_t *cur = file_now((uint32_t)id, &cn, &tmp); int cells; char err[140] = "cannot be read", e2[190];
+    uint8_t *neu = cur && orig ? sb_apply(cur, cn, (Blob){ orig, on }, num, text, n, &nn, &cells, err, sizeof err) : NULL; free(tmp); free(orig);
+    if (!neu) { snprintf(e2, sizeof e2, "%s: %s", script, err); problem(m, "", e2); return; }
+    if (cells && nn > script_room(p, on)) { free(neu); snprintf(e2, sizeof e2, "%s: with these texts it is too big for the game (32 KB, in fights 8 KB)", script); problem(m, "", e2); return; }
+    if (cells) { replace_file((uint32_t)id, neu, nn, cur_mod); m->ncells += cells; } else free(neu);
+}
+static void add_texts(const char *full, const char *rel, void *ud) {
+    (void)ud; ModInfo *m = &g_mods[cur_mod]; size_t l = strlen(rel); if (l < 6 || _stricmp(rel + l - 4, ".txt")) return;
+    m->nedits++; if (!cur_load) return;
+    const char *lang = NULL; for (int i = 0; i < NLANG; i++) if (!_strnicmp(rel, langs[i], 2) && (rel[2] == '/' || l == 6)) lang = langs[i];
+    if (!lang) { problem(m, "The name must be a language (EN, FR, GR, IT, SP, US): texts/", rel); return; }
+    size_t tn; char *t = (char *)read_whole(full, 0x4000000, &tn); if (!t) { problem(m, "Cannot be read: texts/", rel); return; }
+    char script[300] = ""; int n = 0, cap = 0, *num = NULL; char **text = NULL;
+    for (char *p = t + (tn >= 3 && !memcmp(t, "\xEF\xBB\xBF", 3) ? 3 : 0), *next; *p; p = next) {
+        char *e = p + strcspn(p, "\n"); next = *e ? e + 1 : e; *e = 0; if (e > p && e[-1] == '\r') e[-1] = 0;
+        if (*p == '#' || !p[strspn(p, " \t")]) continue;
+        if (*p == '[') { flush_texts(m, lang, script, num, text, n); n = 0; char *q = strrchr(p, ']'); if (q) *q = 0; snprintf(script, sizeof script, "%s", p + 1); for (q = script; *q; q++) if (*q == '\\') *q = '/'; continue; }
+        char *z; long v = strtol(p, &z, 10); char *q = z + strspn(z, " \t");
+        if (z == p || *q != '=' || v < 0 || v > 1000000 || !script[0]) { problem(m, "A line that is not \"number = text\" in texts/", rel); continue; }
+        if (n == cap) { cap = cap ? cap * 2 : 256; int *a = realloc(num, cap * sizeof *num); if (a) num = a; char **b = realloc(text, cap * sizeof *text); if (b) text = b; if (!a || !b) { n = 0; break; } }
+        num[n] = (int)v; text[n++] = q + 1 + (q[1] == ' ');
+    }
+    flush_texts(m, lang, script, num, text, n); free(num); free(text); free(t);
+}
+
+/* scripts/<any name>.txt: "[script/EN/cf0/kam/kam01_00.sb]" (* and ? stand for any letters; several such lines belong together), then what
+   changes in these scripts (modscript.c). A path the game does not have is a new script. */
+static int fits(const char *p, const char *t) {
+    for (; *p; p++, t++) { if (*p == '*') { while (*p == '*') p++; if (!*p) return 1; for (; *t; t++) if (fits(p, t)) return 1; return 0; } if (!*t || (*p != '?' && tolower((unsigned char)*p) != tolower((unsigned char)*t))) return 0; }
+    return !*t;
+}
+#define PATHS 64
+static void script_part(ModInfo *m, const char *rel, char (*path)[260], int npath, const char *text, int line) {
+    int done = 0, parts, matched = 0; char err[170], miss[170] = "", e2[300];
+    for (int q = 0; q < npath; q++) {
+        int wild = strpbrk(path[q], "*?") != NULL, any = 0;
+        for (uint32_t k = 0; k < nby_name + (uint32_t)nnewf; k++) {
+            int nw = (int)k - (int)nby_name, id = nw < 0 ? (int)by_name[k] : -1; const char *f = nw < 0 ? fpath[id] : newf[nw].path; if (!is_script(f) || !fits(path[q], f)) continue;
+            int twice = 0; for (int o = 0; o < q && !twice; o++) twice = fits(path[o], f); any = 1; if (twice) continue; matched = 1;
+            size_t n, nn; uint8_t *tmp = NULL, *neu; const uint8_t *cur = nw < 0 ? file_now((uint32_t)id, &n, &tmp) : (n = newf[nw].r.size, newf[nw].r.data);
+            snprintf(err, sizeof err, "cannot be read"); int r = cur ? ms_apply(cur, n, text, line, rt_ram(), 0x200000, &neu, &nn, &parts, err, sizeof err) : MS_ERROR; free(tmp);
+            if (r == MS_NO_FUNCTION && (wild || npath > 1)) { if (!miss[0]) snprintf(miss, sizeof miss, "%s", err); continue; }     /* some of many scripts may lack it */
+            if (r == MS_OK && nn > script_room(f, rom_size(id))) { free(neu); r = MS_ERROR; snprintf(err, sizeof err, "the script gets too big for the game (32 KB, in fights 8 KB)"); }
+            if (r != MS_OK) { snprintf(e2, sizeof e2, "scripts/%.80s: %s (%.60s)", rel, err, f); problem(m, "", e2); return; }
+            if (nw < 0) replace_file((uint32_t)id, neu, nn, cur_mod); else place(&newf[nw].r, neu, nn, cur_mod);
+            m->ncells += parts; done++;
+        }
+        if (any) continue;
+        if (wild || !is_script(path[q])) { snprintf(e2, sizeof e2, "scripts/%.80s: the game has no script %.100s", rel, path[q]); problem(m, "", e2); return; }
+        size_t nn; uint8_t *neu; int r = ms_apply(NULL, 0, text, line, rt_ram(), 0x200000, &neu, &nn, &parts, err, sizeof err);
+        if (r == MS_OK && (nn > script_room(path[q], 0) || !good_name(path[q]))) { free(neu); r = MS_ERROR; snprintf(err, sizeof err, "too big for the game, or a name it cannot find"); }
+        if (r != MS_OK) { snprintf(e2, sizeof e2, "scripts/%.80s: %s (%.60s: not a script of the game, so a new one)", rel, err, path[q]); problem(m, "", e2); return; }
+        if (new_file(path[q], neu, nn)) { m->ncells += parts; done++; matched = 1; }
+    }
+    if (matched && !done && miss[0]) { snprintf(e2, sizeof e2, "scripts/%.80s: %s", rel, miss); problem(m, "", e2); }
+}
+static void add_script(const char *full, const char *rel, void *ud) {
+    (void)ud; ModInfo *m = &g_mods[cur_mod]; size_t l = strlen(rel); if (l < 5 || _stricmp(rel + l - 4, ".txt")) return;
+    m->nedits++; if (!cur_load) return;
+    size_t tn; char *t = (char *)read_whole(full, 0x400000, &tn), e2[200]; if (!t) { problem(m, "Cannot be read: scripts/", rel); return; }
+    char (*path)[260] = malloc(PATHS * sizeof *path); int np = 0, line = 1, first = 0; char *part = NULL; if (!path) { free(t); return; }
+    for (char *p = t + (tn >= 3 && !memcmp(t, "\xEF\xBB\xBF", 3) ? 3 : 0); ; line++) {
+        char *e = p + strcspn(p, "\n"); int head = *p == '[' || !*p;
+        if (head && part) { char keep = *p; *p = 0; script_part(m, rel, path, np, part, first); *p = keep; part = NULL; np = 0; }
+        if (!*p) break;
+        if (head) {
+            char *z = memchr(p, ']', (size_t)(e - p)); if (!z || z - p > 250 || np == PATHS) { snprintf(e2, sizeof e2, "scripts/%.80s: line %d: [path of a script] expected", rel, line); problem(m, "", e2); np = 0; break; }
+            *z = 0; char *q = path[np++]; snprintf(q, sizeof *path, "%s", trim(p + 1)); for (; *q; q++) if (*q == '\\') *q = '/';
+        } else if (!part && p[strspn(p, " \t\r")] != '\n' && p[strspn(p, " \t\r")] && *p != '#') {
+            if (!np) { snprintf(e2, sizeof e2, "scripts/%.80s: line %d: a [path of a script] must come first", rel, line); problem(m, "", e2); break; }
+            part = p; first = line;
+        }
+        if (!*e) { p = e; line--; } else p = e + 1;
+    }
+    free(path); free(t);
+}
+
+/* ---- both tables again, with the new files. The ids of the ROM's files stay; a folder that gets files has all its ids in one row again at the
+   end of the FAT (the format wants the files of a folder one after the other), with copies of the entries of its old files. ---- */
+typedef struct { char *path; uint8_t *names; uint32_t n; uint32_t first, count, parent; int grown; } Dir;      /* path "" or "btl/ene"; names: the folder's part of the FNT without its 0 */
+static Dir *dirs; static uint32_t ndirs;
+static int dir_add(const char *path, uint32_t parent) {
+    if (ndirs >= 0xFFF) return -1;
+    Dir *nd = realloc(dirs, (ndirs + 1) * sizeof *dirs); if (!nd) return -1; dirs = nd; memset(&dirs[ndirs], 0, sizeof *dirs);
+    if (!(dirs[ndirs].path = malloc(strlen(path) + 1))) return -1; strcpy(dirs[ndirs].path, path); dirs[ndirs].parent = parent; return (int)ndirs++;
+}
+static int dir_entry(Dir *d, const char *name, int sub) {                  /* one more name in a folder; sub: the folder's number, -1 = a file */
+    size_t l = strlen(name); uint8_t *n = realloc(d->names, d->n + l + 3); if (!n) return 0; d->names = n; n += d->n;
+    n[0] = (uint8_t)(l | (sub >= 0 ? 0x80 : 0)); memcpy(n + 1, name, l); d->n += (uint32_t)l + 1; if (sub >= 0) { wr16(d->names + d->n, 0xF000u + (uint32_t)sub); d->n += 2; } return 1;
+}
+static int dirs_read(unsigned dir, const char *path, int depth) {
+    uint32_t i = dir & 0xFFF; if (depth > 32 || i >= ndirs || dirs[i].path) return 0;
+    const uint8_t *e = fnt + i * 8; uint32_t off = rd32(e), o = off; Dir *d = &dirs[i];
+    if (!(d->path = malloc(strlen(path) + 1))) return 0; strcpy(d->path, path); d->first = rd16(e + 4); d->parent = i ? rd16(e + 6) & 0xFFF : 0;
+    while (o < fnt_size && fnt[o]) {
+        unsigned b = fnt[o], len = b & 0x7F; char sub[512]; if (o + 1 + len + (b & 0x80 ? 2 : 0) >= fnt_size) return 0;
+        snprintf(sub, sizeof sub, "%s%s%.*s", path, *path ? "/" : "", (int)len, (const char *)fnt + o + 1); o += 1 + len;
+        if (b & 0x80) { if (!dirs_read(rd16(fnt + o), sub, depth + 1)) return 0; o += 2; } else dirs[i].count++;
+    }
+    if (o >= fnt_size || !(dirs[i].names = malloc(o - off + 1))) return 0; memcpy(dirs[i].names, fnt + off, o - off); dirs[i].n = o - off; return 1;
+}
+static int dir_for(const char *path) {                                     /* the folder's number; made (with those above it) when it is new */
+    for (uint32_t i = 0; i < ndirs; i++) if (!_stricmp(dirs[i].path, path)) return (int)i;
+    char up[512]; snprintf(up, sizeof up, "%s", path); char *s = strrchr(up, '/'); if (s) *s = 0; else up[0] = 0;
+    int p = dir_for(up); if (p < 0) return -1;
+    int me = dir_add(path, (uint32_t)p); return me < 0 || !dir_entry(&dirs[p], s ? path + (s - up) + 1 : path, me) ? -1 : me;
+}
+static int build_tables(void) {
+    ndirs = rd16(fnt + 6); if (!ndirs || ndirs > 0xFFF || ndirs * 8 > fnt_size || !(dirs = calloc(ndirs, sizeof *dirs)) || !dirs_read(0xF000, "", 0)) return 0;
+    for (uint32_t i = 0; i < ndirs; i++) if (!dirs[i].path) return 0;
+    int *of = malloc(nnewf * sizeof *of); if (!of) return 0;
+    for (int i = 0; i < nnewf; i++) {
+        char d[512]; snprintf(d, sizeof d, "%s", newf[i].path); char *s = strrchr(d, '/'); if (s) *s = 0; else d[0] = 0;
+        if ((of[i] = dir_for(d)) < 0 || !dir_entry(&dirs[of[i]], s ? newf[i].path + (s - d) + 1 : newf[i].path, -1)) { free(of); return 0; }
+        dirs[of[i]].grown = 1;
+    }
+    uint32_t total = nfiles_rom, bytes = ndirs * 8;
+    for (uint32_t i = 0; i < ndirs; i++) { bytes += dirs[i].n + 1; if (dirs[i].grown) total += dirs[i].count; }
+    total += (uint32_t)nnewf; if (total > 0xF000 || bytes > 0x400000) { free(of); return 0; }
+    uint8_t *a = calloc(total, 8), *b = calloc(1, bytes); if (!a || !b) { free(a); free(b); free(of); return 0; }
+    memcpy(a, fat, fat_size); uint32_t id = nfiles_rom, off = ndirs * 8;
+    for (uint32_t i = 0; i < ndirs; i++) {
+        Dir *d = &dirs[i];
+        if (d->grown) {
+            uint32_t was = d->first; d->first = id;
+            for (uint32_t k = 0; k < d->count; k++, id++) if (was + k < nfiles_rom) memcpy(a + id * 8, fat + (was + k) * 8, 8);
+            for (int k = 0; k < nnewf; k++) if (of[k] == (int)i) { newf[k].id = id; wr32(a + id * 8, newf[k].r.addr); wr32(a + id * 8 + 4, newf[k].r.addr + newf[k].r.size); id++; }
+        }
+        wr32(b + i * 8, off); wr16(b + i * 8 + 4, d->first); wr16(b + i * 8 + 6, i ? 0xF000u + d->parent : ndirs);
+        memcpy(b + off, d->names, d->n); off += d->n + 1;
+    }
+    free(of); fat2 = a; fat2_size = total * 8; fnt2 = b; fnt2_size = bytes; return 1;
+}
+static int by_addr(const void *a, const void *b) { uint32_t x = ((const Repl *)a)->addr, y = ((const Repl *)b)->addr; return x < y ? -1 : x > y; }
+
 int rt_mods_apply(FILE *rom) {
-    if (!rom || !g_nmods) return 0;
-    if (!fs_read(rom)) { fprintf(stderr, "mods: the ROM's file table cannot be read\n"); return 0; }
+    rom_f = rom; if (!rom || !g_nmods) return 0;
+    if (!fs_read()) { fprintf(stderr, "mods: the ROM's file table cannot be read\n"); return 0; }
     fseek(rom, 0, SEEK_END); long rs = ftell(rom); fseek(rom, 0, SEEK_SET);
     next_addr = ((uint32_t)rs + 0xFFFFu) & ~0xFFFFu;                 /* mod files live past the end of the ROM file */
-    for (int i = 0; i < g_nmods; i++) {
-        ModInfo *m = &g_mods[i]; m->nfiles = m->nnew = m->lost = 0;
-        char d[1000]; snprintf(d, sizeof d, "%s/%s/data", mods_dir, m->folder);
-        cur_mod = i; cur_load = m->enabled && m->ok;
-        walk(d, "", 0, 1, add_file, NULL);
-        m->loaded = cur_load && m->nfiles > 0;
-        if (m->ok && !m->nfiles && !m->problem[0]) snprintf(m->problem, sizeof m->problem, m->nnew ? "None of its files is a file of the game (check the paths under data/)." : "Its data folder is empty.");
+    for (int pass = 0; pass < 2; pass++) for (int i = 0; i < g_nmods; i++) {      /* all files first, then the changes to tables and texts on top of them */
+        ModInfo *m = &g_mods[i]; char d[1000]; cur_mod = i; cur_load = m->enabled && m->ok;
+        if (!pass) { m->nfiles = m->nnew = m->lost = m->nedits = m->ncells = 0; snprintf(d, sizeof d, "%s/%s/data", mods_dir, m->folder); walk(d, "", 0, 1, add_file, NULL); continue; }
+        snprintf(d, sizeof d, "%s/%s/tables", mods_dir, m->folder); walk(d, "", 0, 1, add_table, NULL);
+        snprintf(d, sizeof d, "%s/%s/texts", mods_dir, m->folder); walk(d, "", 0, 1, add_texts, NULL);
+        snprintf(d, sizeof d, "%s/%s/scripts", mods_dir, m->folder); walk(d, "", 0, 1, add_script, NULL);
+        int any = m->nfiles + m->nnew + m->nedits;
+        m->loaded = cur_load && any > 0; if (m->ok && !any) problem(m, "It has no files in data, tables, texts or scripts.", "");
         if (m->loaded) active++;
-        fprintf(stderr, "mods: %s \"%s\" %s: %d files of the game, %d not in the game%s%s\n", m->folder, m->name, m->loaded ? "loaded" : !m->enabled ? "off" : "not loaded",
-                m->nfiles, m->nnew, m->problem[0] ? " - " : "", m->problem);
     }
-    return nrepl;
+    if (nnewf && !build_tables()) {
+        fprintf(stderr, "mods: the file table cannot be extended\n"); for (int i = 0; i < nnewf; i++) problem(&g_mods[newf[i].r.owner], "Its new files could not be added: too many files.", "");
+        nnewf = 0;
+    }
+    if (nnewf) { uint8_t *h = rt_ram() + 0x3FFE00 + 0x40; wr32(h, TAB_FNT); wr32(h + 4, fnt2_size); wr32(h + 8, TAB_FAT); wr32(h + 12, fat2_size); }
+    sorted = malloc((nrepl + nnewf + 1) * sizeof *sorted);
+    if (sorted) { for (int i = 0; i < nrepl; i++) sorted[nsorted++] = repl[i]; for (int i = 0; i < nnewf; i++) sorted[nsorted++] = newf[i].r; qsort(sorted, nsorted, sizeof *sorted, by_addr); }
+    for (int i = 0; i < g_nmods; i++) {
+        ModInfo *m = &g_mods[i];
+        fprintf(stderr, "mods: %s \"%s\" %s: %d files replaced, %d new, %d tables / texts / scripts (%d changes)%s%s\n", m->folder, m->name, m->loaded ? "loaded" : !m->enabled ? "off" : "not loaded",
+                m->nfiles, m->nnew, m->nedits, m->ncells, m->problem[0] ? " - " : "", m->problem);
+    }
+    return nsorted;
+}
+void rt_mods_after_load(void) {
+    uint8_t *m = rt_ram(), *h = m + 0x3FFE40; if (!nnewf && rd32(h) != TAB_FNT) return;
+    if (!fs_read()) return;
+    uint32_t o_fnt = rd32(rom_tab), o_fat = rd32(rom_tab + 8), a_fnt = nnewf ? TAB_FNT : o_fnt, a_fat = nnewf ? TAB_FAT : o_fat;
+    if (nnewf) { wr32(h, a_fnt); wr32(h + 4, fnt2_size); wr32(h + 8, a_fat); wr32(h + 12, fat2_size); } else memcpy(h, rom_tab, 16);
+    /* the game's file system keeps them too: place and size of the FAT, of the FNT, then both places again */
+    for (uint32_t i = 0; i + 24 <= 0x380000; i += 4) {
+        uint8_t *p = m + i; uint32_t f = rd32(p); if (f != o_fat && f != TAB_FAT) continue;
+        uint32_t n = rd32(p + 8); if ((n != o_fnt && n != TAB_FNT) || rd32(p + 16) != f || rd32(p + 20) != n) continue;
+        wr32(p, a_fat); wr32(p + 4, nnewf ? fat2_size : fat_size); wr32(p + 8, a_fnt); wr32(p + 12, nnewf ? fnt2_size : fnt_size); wr32(p + 16, a_fat); wr32(p + 20, a_fnt);
+    }
 }
 int rt_mods_active(void) { return active; }
-uint32_t rt_mods_fingerprint(void) {             /* FNV-1a of the patched file table and every replaced file's bytes (worked out once) */
+const uint8_t *rt_mods_rom_tables(void) { return rd32(rt_ram() + 0x3FFE40) == TAB_FNT && fs_read() ? rom_tab : NULL; }
+uint32_t rt_mods_fingerprint(void) {             /* FNV-1a of the patched file table and every file's bytes (worked out once) */
     static int done; static uint32_t h;
     if (done) return h;
-    done = 1; if (!nrepl) return h = 0;
+    done = 1; if (!nsorted) return h = 0;
     h = 2166136261u;
     for (uint32_t i = 0; i < fat_size; i++) h = (h ^ fat[i]) * 16777619u;
     for (int i = 0; i < nrepl; i++) for (uint32_t k = 0; k < repl[i].size; k++) h = (h ^ repl[i].data[k]) * 16777619u;
+    if (nnewf) for (uint32_t i = 0; i < fnt2_size; i++) h = (h ^ fnt2[i]) * 16777619u;
+    for (int i = 0; i < nnewf; i++) for (uint32_t k = 0; k < newf[i].r.size; k++) h = (h ^ newf[i].r.data[k]) * 16777619u;
     if (!h) h = 1;
     return h;
 }
 
+static void lay(uint64_t at, const uint8_t *d, uint32_t n, uint64_t a0, uint64_t a1, uint8_t *buf) {      /* the part of [at, at + n) that is in [a0, a1) */
+    uint64_t s = a0 > at ? a0 : at, e = a1 < at + n ? a1 : at + n; if (s < e) memcpy(buf + (s - a0), d + (s - at), (size_t)(e - s));
+}
 void rt_mods_overlay(uint32_t addr, uint8_t *buf, uint32_t len) {
-    if (!nrepl) return;
     uint64_t a0 = addr, a1 = (uint64_t)addr + len;
-    if (a1 > fat_off && a0 < (uint64_t)fat_off + fat_size) {
-        uint64_t s = a0 > fat_off ? a0 : fat_off, e = a1 < (uint64_t)fat_off + fat_size ? a1 : (uint64_t)fat_off + fat_size;
-        memcpy(buf + (s - a0), fat + (s - fat_off), (size_t)(e - s));
-    }
-    for (int i = 0; i < nrepl; i++) {
-        const Repl *r = &repl[i]; uint64_t r0 = r->addr, r1 = (uint64_t)r->addr + r->size;
-        if (a1 <= r0 || a0 >= r1) continue;
-        uint64_t s = a0 > r0 ? a0 : r0, e = a1 < r1 ? a1 : r1;
-        memcpy(buf + (s - a0), r->data + (s - r0), (size_t)(e - s));
-    }
+    if (a1 > TAB_FAT) { if (fs_read()) { lay(TAB_FAT, fat2, fat2_size, a0, a1, buf); lay(TAB_FNT, fnt2, fnt2_size, a0, a1, buf); } return; }
+    if (!nsorted) return;
+    lay(fat_off, fat, fat_size, a0, a1, buf);
+    int a = 0, b = nsorted; while (a < b) { int m = (a + b) / 2; if ((uint64_t)sorted[m].addr + sorted[m].size <= a0) a = m + 1; else b = m; }      /* places never overlap: the first that ends behind a0 */
+    for (; a < nsorted && sorted[a].addr < a1; a++) lay(sorted[a].addr, sorted[a].data, sorted[a].size, a0, a1, buf);
 }

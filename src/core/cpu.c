@@ -134,7 +134,7 @@ void cpu_run_slice(CpuCtx *x, unsigned nblocks) {
             else return;
             continue;
         }
-        if (cpu_irq_line(x) && !(c->cpsr_ctl & 0x80)) { x->pc = irq_enter(x, pc); continue; }
+        if (!(c->cpsr_ctl & 0x80) && cpu_irq_line(x)) { x->pc = irq_enter(x, pc); continue; }
         if (pc & 1) {
             if (!x->thumb) cpu_fatal(x, pc, "Thumb code but no interpreter");
             x->trace[x->trace_i++ % 1024] = pc;

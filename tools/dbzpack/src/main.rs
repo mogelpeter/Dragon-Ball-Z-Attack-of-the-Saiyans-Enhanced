@@ -1,23 +1,31 @@
 //! dbzpack: turns the game's pictures (dIMG / dIMP / dMAP) into PNG files and the texts of its scripts into a text file, and the
 //! edited files back into the game's formats, for mods (docs/MODS.md). Works on files you extracted from your own ROM; it never
 //! reads or writes the ROM itself.
+mod anim;
 mod bdat;
 mod chr;
 mod imp;
+mod multi;
 mod png;
 mod sbtext;
+mod script;
 
 use std::{env, fs, path::{Path, PathBuf}, process::exit};
 
 const USAGE: &str = "dbzpack - pictures and texts of the game to PNG / text and back (for mods)
 
-  dbzpack unpack <game file or folder> <out folder>   every dIMG / dIMP / dMAP picture to a PNG (folders keep their layout)
+  dbzpack unpack <game file or folder> <out folder>   every dIMG / dIMP / dMAP picture to a PNG (folders keep their layout); files with
+                                                      several pictures (.bst faces, .ima, .a) to a folder of PNGs, which pack takes too
   dbzpack pack <original game file> <picture.png> <new file>
                                                       the PNG back into the game's format (same size as the original)
   dbzpack info <game file>                            kind, size and colours of a picture
       Sprites (dCHR: .chr files of characters, enemies, objects, menu icons) go the same way: unpack writes their tiles
       as a sheet (16 tiles per row, in the file's order) with all their palettes in the PNG's palette; pack writes the
-      edited tiles and palettes back (the animation data is kept).
+      edited tiles and palettes back (the animation data is kept; rows added below are new tiles).
+  dbzpack frames <sprite.chr> <frames.txt or folder>   its animations as text, or drawn as pictures into a folder
+  dbzpack frames-pack <frames.txt> <sprite.chr> <out.chr>
+  dbzpack script <script file or folder> <out.txt or folder> [--notes]
+                                                      what the scripts (.sb) do, as text a mod can change (docs/MODS.md, Scripts)
   dbzpack texts <script file or folder> <texts.txt>   the texts of every script (.sb) into one text file (UTF-8)
   dbzpack texts-pack <texts.txt> <script folder> <out folder>
                                                       scripts whose texts you changed, written to <out folder> (same paths)
@@ -63,6 +71,7 @@ fn to_555(c: [u8; 4]) -> u16 {
 /// Pictures with fewer than 256 colours of 8 bits (some dIMP) put their palette at the end (224..255 for 32 colours);
 /// the entries before it are the game's shared palette (not in the file).
 fn slots(p: &imp::Pic) -> (usize, usize) {
+    if p.kind == "dBST" { return (0, p.pal.len()); }
     let total = if p.kind == "dIMG" && p.pal.len() == 16 { 16 } else { 256 };
     (total - p.pal.len(), total)
 }
@@ -72,32 +81,44 @@ fn full_rgb(p: &imp::Pic) -> Vec<[u8; 3]> {
     (0..total).map(|i| if i >= base { to_rgb(p.pal[i - base]) } else { let g = (i * 255 / total.max(2)) as u8; [g, g, g] }).collect()
 }
 
-fn unpack_file(arm9: Option<&[u8]>, src: &Path, dst: &Path, sel: usize) -> Result<bool, String> {
+fn unpack_file(arm9: Option<&[u8]>, src: &Path, dst: &Path, sel: usize) -> Result<usize, String> {
     let d = fs::read(src).map_err(|e| e.to_string())?;
-    if chr::is_chr(&d) {
-        let c = chr::decode(&d)?;
+    let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+    if matches!(ext.as_str(), "bst" | "ima" | "a") {               // several pictures: a folder
+        let Some(all) = multi::split(&d) else { return Ok(0); }; let dir = dst.with_extension("");
+        for (name, e) in &all { unpack_one(arm9, e, multi::is_bst(&d), &dir.join(format!("{name}.png")), sel).map_err(|e| format!("picture {name}: {e}"))?; }
+        return Ok(all.len());
+    }
+    unpack_one(arm9, &d, false, dst, sel).map(|b| b as usize)
+}
+fn unpack_one(arm9: Option<&[u8]>, d: &[u8], face: bool, dst: &Path, sel: usize) -> Result<bool, String> {
+    if !face && chr::is_chr(d) {
+        let c = chr::decode(d)?;
         let (w, h, px) = chr::to_sheet(&c, sel.min(c.pals.len() - 1));
         let pal: Vec<[u8; 3]> = c.pals.iter().flat_map(|p| p.iter().map(|&w| to_rgb(w))).collect();
         if let Some(dir) = dst.parent() { fs::create_dir_all(dir).map_err(|e| e.to_string())?; }
         fs::write(dst, png::write_indexed(w, h, &pal, &px)).map_err(|e| e.to_string())?;
         return Ok(true);
     }
-    if d.len() < 4 || !matches!(&d[..4], b"dIMG" | b"dIMP" | b"dMAP") { return Ok(false); }
-    let p = imp::decode(arm9, &d)?;
+    if !face && (d.len() < 4 || !matches!(&d[..4], b"dIMG" | b"dIMP" | b"dMAP")) { return Ok(false); }
+    let p = if face { multi::face(arm9, d)? } else { imp::decode(arm9, d)? };
     let pal = full_rgb(&p);
     if let Some(dir) = dst.parent() { fs::create_dir_all(dir).map_err(|e| e.to_string())?; }
     fs::write(dst, png::write_indexed(p.w, p.h, &pal, &p.px)).map_err(|e| e.to_string())?;
     Ok(true)
 }
 
-fn pack_chr(d: &[u8], img: &png::Image, sel: usize, out: &Path) -> Result<String, String> {
+fn pack_chr(d: &[u8], img: &png::Image, sel: usize) -> Result<(Vec<u8>, String), String> {
     let old = chr::decode(d)?;
     let n = old.pals.len();
-    let t = old.tiles.len();
-    let (w, h) = chr::sheet_size(t);
-    if (img.w, img.h) != (w, h) {
-        return Err(format!("the PNG is {}x{}, this sprite's sheet is {w}x{h} ({t} tiles of 8x8, {} per row): keep the size", img.w, img.h, w / 8));
+    let had = old.tiles.len();
+    let (w, h) = chr::sheet_size(had);
+    let more = img.w == w && w == 8 * chr::COLS && img.h > h && img.h % 8 == 0;       // rows added below: new tiles
+    if (img.w, img.h) != (w, h) && !more {
+        return Err(format!("the PNG is {}x{}, this sprite's sheet is {w}x{h} ({had} tiles of 8x8, {} per row): keep the width, new tiles go into whole rows of 8 pixels below", img.w, img.h, w / 8));
     }
+    let t = if more { img.h / 8 * chr::COLS } else { had };
+    if more && t > 2560 { return Err(format!("{t} tiles: the biggest sprites of the game have about 2560, more is not tried")); }
     if sel >= n { return Err(format!("--palette {sel}: this sprite has {n} palettes (0..{})", n - 1)); }
     let mut new = chr::Chr { pals: old.pals.clone(), tiles: Vec::with_capacity(t) };
     let px: Vec<u8> = match &img.palette {
@@ -122,7 +143,7 @@ fn pack_chr(d: &[u8], img: &png::Image, sel: usize, out: &Path) -> Result<String
                 if c[3] < 128 { out.push(0); continue; }
                 let w = to_555([c[0], c[1], c[2], 255]);
                 let pal = &mut new.pals[sel];
-                let o = oldpx[k] as usize;
+                let o = oldpx.get(k).copied().unwrap_or(0) as usize;
                 // a PNG without transparency shows colour 0 in its palette colour: that colour stays transparent
                 let idx = if (pal[o] & 0x7FFF) == w { o } else if let Some(i) = (1..16).find(|&i| pal[i] & 0x7FFF == w && used[i]) { i }
                     else if pal[0] & 0x7FFF == w { 0 } else {
@@ -138,22 +159,37 @@ fn pack_chr(d: &[u8], img: &png::Image, sel: usize, out: &Path) -> Result<String
     for i in 0..t { new.tiles.push(chr::tile_of(w, &px, i)); }
     let bytes = chr::encode(d, &new);
     let back = chr::decode(&bytes)?;
-    if back.tiles != new.tiles || back.pals != new.pals || bytes.len() != d.len() { return Err("internal error: the packed sprite does not read back the same".into()); }
-    if let Some(dir) = out.parent() { fs::create_dir_all(dir).map_err(|e| e.to_string())?; }
-    fs::write(out, &bytes).map_err(|e| format!("{}: {e}", out.display()))?;
+    if back.tiles != new.tiles || back.pals != new.pals || bytes.len() != d.len() + 32 * (t - had) { return Err("internal error: the packed sprite does not read back the same".into()); }
     let tiles = new.tiles.iter().zip(&old.tiles).filter(|(a, b)| a != b).count();
     let cols: usize = new.pals.iter().zip(&old.pals).map(|(a, b)| a.iter().zip(b).filter(|(x, y)| x != y).count()).sum();
-    Ok(format!("dCHR {t} tiles, {n} palettes: {tiles} tiles and {cols} colours changed"))
+    Ok((bytes, format!("dCHR {t} tiles{}, {n} palettes: {tiles} tiles and {cols} colours changed", if more { format!(" ({} new)", t - had) } else { String::new() })))
 }
 
 fn pack(arm9: Option<&[u8]>, orig: &Path, pic: &Path, out: &Path, sel: usize) -> Result<String, String> {
     let d = fs::read(orig).map_err(|e| format!("{}: {e}", orig.display()))?;
-    if chr::is_chr(&d) {
-        let img = png::read(&fs::read(pic).map_err(|e| format!("{}: {e}", pic.display()))?)?;
-        return pack_chr(&d, &img, sel, out);
-    }
-    let old = imp::decode(arm9, &d)?;
-    let img = png::read(&fs::read(pic).map_err(|e| format!("{}: {e}", pic.display()))?)?;
+    let image = |p: &Path| png::read(&fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?).map_err(|e| format!("{}: {e}", p.display()));
+    let (new, msg) = if pic.is_dir() {
+        let all = multi::split(&d).ok_or(format!("{} does not hold several pictures: give one PNG, not a folder", orig.display()))?;
+        let (mut n, mut e, mut notes) = (0, vec![], vec![]);
+        for (name, old) in &all {
+            let p = pic.join(format!("{name}.png")); if !p.is_file() { e.push(old.clone()); continue; }
+            let (b, m) = pack_one(arm9, old, multi::is_bst(&d), &image(&p)?, sel).map_err(|x| format!("{}: {x}", p.display()))?;
+            if b == *old { e.push(b); continue; }        // the same picture: its bytes stay
+            n += 1; e.push(b); notes.push(format!("\n  {name}: {m}"));
+        }
+        for f in fs::read_dir(pic).map_err(|e| e.to_string())?.flatten() { let f = f.file_name().to_string_lossy().to_string(); if f.ends_with(".png") && !all.iter().any(|a| format!("{}.png", a.0) == f) { return Err(format!("{f}: the file has no picture of this name")); } }
+        (multi::join(&d, &e)?, format!("{n} of {} pictures changed, {} -> {} bytes{}", all.len(), d.len(), 0, notes.concat()))
+    } else if multi::split(&d).is_some() && !d.starts_with(b"dCHR") { return Err(format!("{} holds several pictures: give the folder with the PNGs", orig.display())); }
+    else { pack_one(arm9, &d, false, &image(pic)?, sel)? };
+    if let Some(dir) = out.parent() { fs::create_dir_all(dir).map_err(|e| e.to_string())?; }
+    fs::write(out, &new).map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok(msg.replace("-> 0 bytes", &format!("-> {} bytes", new.len())))
+}
+/// one picture: the new bytes and what changed
+fn pack_one(arm9: Option<&[u8]>, d: &[u8], face: bool, img: &png::Image, sel: usize) -> Result<(Vec<u8>, String), String> {
+    if !face && chr::is_chr(d) { return pack_chr(d, img, sel); }
+    let read = |d: &[u8]| if face { multi::face(arm9, d) } else { imp::decode(arm9, d) };
+    let old = read(d)?;
     if (img.w, img.h) != (old.w, old.h) {
         return Err(format!("the PNG is {}x{}, the game's picture is {}x{}: keep the size", img.w, img.h, old.w, old.h));
     }
@@ -193,15 +229,16 @@ fn pack(arm9: Option<&[u8]>, orig: &Path, pic: &Path, out: &Path, sel: usize) ->
             out
         }
     };
-    let new = imp::encode(arm9, &d, &pal, &px)?;
+    if face { pal[0] = old.pal[0]; }                              // see-through, not in the file: whatever the PNG has there
+    if px == old.px && pal == old.pal { return Ok((d.to_vec(), format!("{} {}x{}: nothing changed", old.kind, old.w, old.h))); }
+    let new = if face { multi::new_face(arm9, d, &pal, &px)? } else { imp::encode(arm9, d, &pal, &px)? };
     // check: the new file must decode to exactly these pixels
-    let back = imp::decode(arm9, &new)?;
+    let back = read(&new)?;
     if back.px != px || back.pal != pal { return Err("internal error: the packed picture does not read back the same".into()); }
-    if let Some(dir) = out.parent() { fs::create_dir_all(dir).map_err(|e| e.to_string())?; }
-    fs::write(out, &new).map_err(|e| format!("{}: {e}", out.display()))?;
     let changed = px.iter().zip(&old.px).filter(|(a, b)| a != b).count();
-    Ok(format!("{} {}x{}: {changed} pixels and {} colours changed, {} -> {} bytes", old.kind, old.w, old.h,
-               pal.iter().zip(&old.pal).filter(|(a, b)| a != b).count(), d.len(), new.len()))
+    let n = new.len();
+    Ok((new, format!("{} {}x{}: {changed} pixels and {} colours changed, {} -> {} bytes", old.kind, old.w, old.h,
+               pal.iter().zip(&old.pal).filter(|(a, b)| a != b).count(), d.len(), n)))
 }
 
 fn scripts(src: &Path) -> Vec<(String, PathBuf)> {
@@ -244,6 +281,41 @@ fn texts_export(src: &Path, out: &Path) -> Result<String, String> {
     }
     fs::write(out, o).map_err(|e| format!("{}: {e}", out.display()))?;
     Ok(format!("{ns} texts of {nf} scripts written to {}", out.display()))
+}
+
+fn sprite_file(p: &Path) -> Result<Vec<u8>, String> { let d = fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?; if chr::is_chr(&d) && chr::decode(&d).is_ok() { Ok(d) } else { Err(format!("{} is not a sprite file (.chr)", p.display())) } }
+/// out: a .txt gets the animations as text, a folder their pictures
+fn frames(src: &Path, out: &Path, sel: usize) -> Result<String, String> {
+    let d = sprite_file(src)?; let a = anim::read(&d)?;
+    if out.extension().is_some_and(|e| e.eq_ignore_ascii_case("txt")) { fs::write(out, anim::to_text(&a)).map_err(|e| format!("{}: {e}", out.display()))?; return Ok(format!("{} animations written to {}", a.len(), out.display())); }
+    let c = chr::decode(&d)?; if sel >= c.pals.len() { return Err(format!("--palette {sel}: this sprite has {} palettes", c.pals.len())); }
+    let pal: Vec<[u8; 3]> = c.pals.iter().flat_map(|p| p.iter().map(|&w| to_rgb(w))).collect(); fs::create_dir_all(out).map_err(|e| e.to_string())?; let mut n = 0;
+    for (i, f) in a.iter().enumerate() { if let Some((w, h, px)) = anim::draw(&c, f, sel) { fs::write(out.join(format!("{i:02}.png")), png::write_indexed(w, h, &pal, &px)).map_err(|e| e.to_string())?; n += 1; } }
+    Ok(format!("{n} animations drawn into {}", out.display()))
+}
+fn frames_pack(txt: &Path, orig: &Path, out: &Path) -> Result<String, String> {
+    let d = sprite_file(orig)?; let old = anim::read(&d)?; let new = anim::from_text(&read_text(txt)?, chr::decode(&d)?.tiles.len()).map_err(|e| format!("{}: {e}", txt.display()))?;
+    if new.len() < old.len() { return Err(format!("{}: {} animations, the sprite has {} and the game asks for them by number", txt.display(), new.len(), old.len())); }
+    let b = if new == old { d.clone() } else { anim::write(&d, &new)? }; if anim::read(&b)? != new { return Err("internal error: the animations do not read back the same".into()); }
+    if let Some(dir) = out.parent() { fs::create_dir_all(dir).map_err(|e| e.to_string())?; } fs::write(out, &b).map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok(format!("{} animations, {} of them changed or new, {} -> {} bytes", new.len(), new.iter().enumerate().filter(|(i, f)| old.get(*i) != Some(f)).count(), d.len(), b.len()))
+}
+
+/// One .txt per script; every function as "replace NAME:" with its lines, so a changed one can go into a mod as it is.
+fn script_list(src: &Path, out: &Path, notes: bool) -> Result<String, String> {
+    let list = scripts(src);
+    if list.is_empty() { return Err(format!("{}: no scripts (.sb) found", src.display())); }
+    let (mut n, mut bad) = (0, 0);
+    for (rel, p) in &list {
+        let d = fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        let full = p.to_string_lossy().replace('\\', "/"); let path = full.rfind("/script/").map_or(rel.as_str(), |i| &full[i + 1..]);
+        let (t, b) = script::list(&d, path, notes).map_err(|e| format!("{}: {e}", p.display()))?;
+        let dst = if src.is_dir() { out.join(rel).with_extension("txt") } else if out.is_dir() { out.join(p.file_name().unwrap()).with_extension("txt") } else { out.to_path_buf() };
+        if let Some(d) = dst.parent() { fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?; }
+        fs::write(&dst, format!("# Written by dbzpack from the game's script. In a mod (scripts/<any name>.txt) keep only the line in [ ] and the functions you change.\n{t}")).map_err(|e| format!("{}: {e}", dst.display()))?;
+        n += 1; bad += b;
+    }
+    Ok(format!("{n} scripts written to {}{}", out.display(), if bad > 0 { format!("; {bad} functions are only there as plain instructions") } else { String::new() }))
 }
 
 fn texts_pack(txt: &Path, src: &Path, out: &Path) -> Result<String, String> {
@@ -416,8 +488,8 @@ fn main() {
             if src.is_file() {
                 let dst = Path::new(out).join(src.file_name().unwrap()).with_extension(format!("{}.png", src.extension().and_then(|e| e.to_str()).unwrap_or("")));
                 match unpack_file(arm9.as_deref(), src, &dst, sel) {
-                    Ok(true) => n += 1,
-                    Ok(false) => die(format!("{}: not a picture of the game", src.display())),
+                    Ok(k) if k > 0 => n += k,
+                    Ok(_) => die(format!("{}: not a picture of the game", src.display())),
                     Err(e) => die(format!("{}: {e}", src.display())),
                 }
             } else {
@@ -430,8 +502,7 @@ fn main() {
                         let rel = p.strip_prefix(src).unwrap();
                         let dst = Path::new(out).join(rel).with_extension(format!("{}.png", p.extension().and_then(|e| e.to_str()).unwrap_or("")));
                         match unpack_file(arm9.as_deref(), &p, &dst, sel) {
-                            Ok(true) => n += 1,
-                            Ok(false) => {}
+                            Ok(k) => n += k,
                             Err(e) => { eprintln!("{}: {e}", p.display()); fail += 1; }
                         }
                     }
@@ -447,6 +518,10 @@ fn main() {
                 Err(e) => die(e),
             }
         }
+        ["frames", src, out] => match frames(Path::new(src), Path::new(out), sel) { Ok(m) => println!("{m}"), Err(e) => die(e) },
+        ["frames-pack", txt, orig, out] => match frames_pack(Path::new(txt), Path::new(orig), Path::new(out)) { Ok(m) => println!("{m}"), Err(e) => die(e) },
+        ["script", src, out] => match script_list(Path::new(src), Path::new(out), false) { Ok(m) => println!("{m}"), Err(e) => die(e) },
+        ["script", src, out, "--notes"] => match script_list(Path::new(src), Path::new(out), true) { Ok(m) => println!("{m}"), Err(e) => die(e) },
         ["texts", src, out] => match texts_export(Path::new(src), Path::new(out)) { Ok(m) => println!("{m}"), Err(e) => die(e) },
         ["bdat", src, out] => match bdat_export(Path::new(src), Path::new(out)) { Ok(m) => println!("{m}"), Err(e) => die(e) },
         ["bdat-pack", dir, orig, out] => match bdat_pack(Path::new(dir), Path::new(orig), Path::new(out)) { Ok(m) => println!("{m}"), Err(e) => die(e) },

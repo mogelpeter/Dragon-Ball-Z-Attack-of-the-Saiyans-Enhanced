@@ -96,15 +96,12 @@ every original file byte-equal; `dbzpack bdat` / `bdat-pack` use that. Tables: `
 kuririn tenshin yamcha), text tables `btl_mes_SYS/ITM/BLAST/TUT`, `cf_mes_TUT/MENU/QUEST/LOC/SHOP/COMBO`, `character_name` (237),
 `use_item_mes`, `btl_acc_mes`, `pt_eqp_mes`, `key_item_mes`. Enemy names: `name_id` -> row of `character_name` (Bandit King = 37).
 
-## dCHR format (partially decoded)
-`dCHR`, +4 = version (2), +5 = palette count n, +6 u16 = tile count t. Then n x 16-colour RGB555 palettes (32 B each) at +8, then t 8x8 4bpp tiles (32 B each, low nibble = left pixel), then an animation tail: `u32 count`, `u16 offsets[count]`, then per-animation byte streams (frame/part lists with small signed x/y offsets, tile index, attribute flags – exact layout not decoded; needs the sprite renderer code). Verified: all 470 files satisfy 8 + 32n + 32t <= size; a tile sheet of an enemy rendered correctly.
-Animation data (2026-12-11, partly): the `u16` offsets count from after the count word. Small sprites (field people / objects, 283 of
-433 files with animations parse fully this way): an animation is a list of frames `u8 parts, u8 duration, parts x (s8 x, s8 y, u8 tile,
-u8 attr)`, then a frame trailer (`00 00` for field sprites; longer and not decoded for battle sprites), ended by `00 00`. `attr` looks like
-the OAM size bits: bits 6-7 size, bits 2-3 shape (0 square, 1 wide, 2 tall: e.g. `88` = 16x32 = 8 tiles, `48` = 8x32, `06` = 16x8), bit 4
-horizontal flip; bits 0-1 unknown (set on shadows). Big enemies (`btl/ene`) use 8-byte parts with a `u16` tile number. Not used by
-`dbzpack` yet (it keeps the animation data as it is); in the game a mod with all `btl/ene` palettes changed recolours the enemies of
-the first fight (`ene008_01`, `ene010_01`).
+## dCHR format
+`dCHR`, +4 = version (2; 37 files have 0 and no animations), +5 = palette count n, +6 u16 = tile count t. Then n x 16-colour RGB555 palettes (32 B each) at +8, then t 8x8 4bpp tiles (32 B each, low nibble = left pixel), then the animations: u16 count, u16 0, `u16 offsets[count]` (from after the first 4 bytes); per animation frames up to a 0 byte. A frame: u8 parts, u8 time, parts x (s8 x, s8 y, u8 tile, u8 attr: bit 0 = tile + 256, bit 1 translucent, bits 2-3 shape, bit 4 / 5 flip x / y, bits 6-7 size), u8 marks, marks x 3 bytes (number and signs, x, y), padded to 2. A frame starting with 16 is the wide form: u16 time, u8 parts, parts x 3 u16 (y 10 bits, 0x400 translucent, shape in 14-15; x 12 bits, 0x1000 / 0x2000 flips, size in 14-15; tile). Verified: 429 of 433 files written back byte-equal, the other 4 differ only in unused gaps.
+
+## dBST, .ima, .a
+`dBST` (faces): u16 count, then u16 number, u16 place / 512, u16 size / 512 each; a picture: s8 x, s8 y, u8 width, u8 height, u16 colours, the colours from 1 on (RGB555), the packed pixels (the dIMP stream). `.ima` (dIMP pictures) and `.a` (dCHR sprites): u32 size of the list without its last word, then the end of every entry; entries start at multiples of 64 bytes. The layouts of dCHR frames and dBST were learned from the Tinke plugin "DB KAI RPG".
+
 Note for the project: because the recomp lifts the game's own ARM9 code, the original parsers keep working; asset-format work is only needed for enhancements (HD backgrounds, replacing sprites), not for basic function.
 
 ## Code discovery results (`tools/analysis/cfg.py`, recursive descent from entry + 1528 push-lr starts)

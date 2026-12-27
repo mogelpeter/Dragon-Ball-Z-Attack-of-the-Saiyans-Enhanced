@@ -1,7 +1,7 @@
 # Mods
 
-A mod changes files of the game (pictures, texts, models, maps, battle data, sounds) without touching your ROM. The game reads its files
-from the ROM's file system; a mod puts its own file in the place of a file of the same path. Turn mods on and off in
+A mod changes or adds files of the game (pictures, sprites, texts, battle data, scripts, maps, sounds) without touching your ROM. It can hold
+whole files, or only what is different: single cells of the battle tables, single texts, single functions of a script. Turn mods on and off in
 **Game > Mods...** (Shift+F4). Changes take effect after a restart (the window offers it), because the game reads many files only once.
 
 ## Where mods go
@@ -15,11 +15,38 @@ game/
       data/
         etc/bandai.imp      replaces the game's file etc/bandai.imp
         script/EN/cf0/...   any other file of the game, same path
+        btl/ene/ene900_01.chr   a new file, see "New files"
+      tables/enemy_param.tsv    single cells of the battle data, see "Tables"
+      texts/EN.txt              single texts of the scripts, see "Texts"
+      scripts/anything.txt      functions of the scripts, changed or new, see "Scripts"
 ```
+
+A mod needs only the parts it uses. `tables/`, `texts/` and `scripts/` are better than whole files where they are enough: they work with both
+releases and all languages, several mods can change the same file, and they hold nothing of the game.
 
 The paths under `data/` are the game's own paths, the same as in the `data` folder the installer extracts next to `dbz.exe`
 (`game/data/data/...`, or `extracted/data/...` in a development tree): copy a file from there into your mod, change it, done.
-Upper / lower case does not matter. A file under `data/` that the game does not have is ignored (the list says how many).
+Upper / lower case does not matter.
+
+## Mods that come with the game
+
+They are put into the mods folder once, turned off. They are also small examples to look at:
+
+| Mod | What it does | Made with |
+|---|---|---|
+| Developer room | Hold SELECT while Kame House loads: the developers' test room (maps, events, fights, items, party) | a script |
+| Quick training | Skills cost half the AP, fights give twice the EXP and AP | tables |
+| Hard mode | Enemies and bosses have half as much HP again, hit harder and are a bit quicker | tables |
+
+A mod of these you delete does not come back.
+
+## New files
+
+A file under `data/` that the game does not have is added to the game's file list. The game opens it when something names it: a table (a new
+enemy's `file`), a script (a new map), a changed file. Names: plain letters, digits and signs, up to 127 per folder or file name.
+
+The effects of the enemies' attacks (`ef/esd/pe013_001.esd` and `.evd`) lie together in one archive of the game (`etc/pe.zea`); a file of such a
+name in `data/` takes its place in there.
 
 ## mod.ini
 
@@ -35,6 +62,77 @@ priority = 0           # load order, see below
 ```
 
 Only `name` is needed (it defaults to the folder name); a folder without `mod.ini` is listed but not loaded.
+
+## Tables
+
+`tables/<table>.tsv` changes cells of the battle database. The tables, their columns and rows are those `dbzpack bdat` writes (see "Battle
+data" below); the first line names the columns you use, the first column is the row number. For example `tables/enemy_param.tsv` (tabs between
+the cells):
+
+```
+row	hp	exp
+0	1500	*2
+12	/2	+=500
+*		*1.5
+```
+
+- A cell is a number, or a change of the number that is there: `*2`, `*1.25`, `/2`, `+=5`, `-=5`. Times and divided by leave 0 and negative numbers
+  alone (0 often means "none") and never make a 0; results stay inside what the column can hold.
+- The row `*` means all rows; an empty cell in it changes nothing. It works on the numbers as the lines above and the mods before left them.
+- The row after the last one is new and starts as a copy of the last row. New enemies need a `file` that begins with `ene` and has at most 15 letters.
+- The file is used for every language. Texts: a column `text` for all languages, or `en`, `us`, `fr`, `gr`, `it`, `sp` for one each. In
+  `tables/EN/<table>.tsv` it is only for that language.
+- The whole database must stay within 128 KiB (the English one has 101).
+
+## Texts
+
+`texts/EN.txt` (or `texts/EN/<any name>.txt`; `FR`, `GR`, `IT`, `SP`, `US`) changes texts of the scripts, in the format of `dbzpack texts` (below):
+`[script]` lines, then `number = text`. Only the lines you want to change have to be in it; lines equal to the game's are skipped, so a mod with a
+few changes works together with others.
+
+## Scripts
+
+Everything that happens in the field and in special fights is a script (`script/<language>/.../*.sb`): who stands where, talks, doors, events, which
+fight starts. `dbzpack script` shows what they do, in the language a mod is written in:
+
+```
+dbzpack script data/data/script/EN/cf0/kam/kam01_00.sb kame-house.txt
+dbzpack script data/data/script/EN scripts                              all of them
+```
+
+`scripts/<any name>.txt` in a mod changes them. The developer room, complete:
+
+```
+[script/*/cf0/kam/kam01_00.sb]
+before main:
+    if Pad.Press() & 4:                             # 4 = SELECT
+        System.FadeOut(0)
+        Cf.MapJump("dbg01_00", 0, 193, 179, 0)      # map, 0, place, direction
+        wait 100
+        stop &main
+```
+
+- `[path]`: the script, `*` and `?` stand for anything (`script/*/...` = all languages). Several `[path]` lines may follow each other. A script the
+  game does not have is made new from what stands below it.
+- `before name:` runs before the function of the game, `replace name:` instead of it (`original()` in it calls the game's one), `function name:` is a new
+  function. The game's own code is never moved or cut, so several mods can change the same script, even the same function.
+- What belongs together is indented, `#` starts a remark.
+
+| | |
+|---|---|
+| Values | `5`, `-3`, `0x1F`, `"text"`, `arg0` `arg1` ... (what the function was given), `g12` (the script's variable 12), `g[x]`, `&name` (a function), `none` |
+| Variables of your own | `var x = 1`, `var list[4] = 1, 2` before the functions; then `x`, `list[2]` |
+| Calculate | `+ - * / % & \| ^ << >>`, `== != < <= > >=`, `and` `or` `not`, brackets (`not x == 5` means `not (x == 5)`) |
+| Set | `x = 5`, `x += 1`, `x -= 1` |
+| Decide | `if ...:` `elif ...:` `else:`; `switch x:` with `case 1, 2:` and `case else:` |
+| Repeat | `while ...:`, `break`, `continue` |
+| Functions | `Cf.MapJump(...)` = one of the game, `name(1, 2)` = one of the script, `return x` |
+| At the same time | `start &name` runs a function beside this one, `stop &name` ends it, `wait 30` lets 30 frames (half a second) pass, `end` ends this one |
+
+- The names of the game's functions and how they are used are best looked up in what `dbzpack script` writes. A name the game does not have, or too few
+  arguments, is refused with the line number.
+- A script of a map can have 32 KB, a script of a fight (`script/bat/`) 8 KB; the game has no more memory for them.
+- A script mod can change the story's progress, and that is saved. Try it with a copy of your save.
 
 ## Pictures: dbzpack
 
@@ -85,7 +183,36 @@ dbzpack info data/data/btl/ene/ene010_01.chr                             tiles, 
 - **Painting.** In a palette PNG paint with the colour numbers (any of the palettes' entries works, only `number mod 16` is kept). An
   RGB / RGBA PNG is matched to one palette (`--palette N`, default 0); a new colour takes a colour number no tile uses, transparent
   pixels and the colour of entry 0 become colour 0.
-- The sheet keeps its size (same number of tiles); the animation data (which tiles make which frame) is kept as it is.
+- **More tiles:** keep the width and add rows of 8 pixels below the sheet. The old tiles keep their numbers, the new ones follow. They are used by
+  the frames, which `pack` keeps as they are:
+
+```
+dbzpack frames data/data/btl/ene/ene010_01.chr frames                    every animation as a picture, its frames side by side
+dbzpack frames data/data/btl/ene/ene010_01.chr frames.txt                the animations as text
+dbzpack frames-pack frames.txt data/data/btl/ene/ene010_01.chr mods/my-mod/data/btl/ene/ene010_01.chr
+```
+
+```
+[0]                                  animation 0
+frame 12                             how long it is shown, in steps
+    32x32 tile 0 at -16 -40          its parts, the front one first: size, first tile, place (0 0 is where the figure stands)
+    16x8 tile 16 at 4 -8 flip-x      also: flip-y, glass (half see-through)
+    mark 1 at 0 -20                  a place the game looks up, such as where an effect starts
+```
+
+Animations can be added at the end; the game asks for them by number, so none may be missing. To change tiles and frames, give the `.chr` that `pack`
+wrote to `frames-pack` as its original.
+
+### Faces and archives (`.bst`, `.ima`, `.a`)
+
+The faces of the dialogue (`fld/bup/*.bst`), the pictures of events and special attacks (`btl/cut`, `fld/cut`: `.ima`) and the clothes' icons
+(`menu/icon/sp_cloth*.a`) hold several pictures in one file. `unpack` makes a folder of PNG files, `pack` takes that folder; pictures you delete from it
+or do not change stay as they are:
+
+```
+dbzpack unpack data/data/fld/bup/annin.bst faces
+dbzpack pack data/data/fld/bup/annin.bst faces/annin.bst mods/my-mod/data/fld/bup/annin.bst
+```
 
 dbzpack needs the game program (`arm9.bin` from your ROM, in the game's `data` folder) for the packed formats and finds it by itself;
 `--arm9 <file>` names it. It never reads or writes the ROM.
@@ -118,7 +245,7 @@ The file has a `[script]` line for every script and a line `number = text` for e
   another letter is refused with its line number. `\\` is a backslash and `\xNN` a raw byte.
 - Some lines are names the code uses (`kuririn`, `bam01_00`, `TreasureInit_bam00()`): change only the texts you see in the game.
   Japanese developer notes in the scripts are left out of the file.
-- A text may be longer than the original: the string table then moves to the end of the script (nothing else in it changes).
+- A text may be longer than the original, but the script must stay below the size the game has memory for (see "Scripts").
 
 ## Battle data and battle / menu texts: dbzpack bdat
 
@@ -150,8 +277,9 @@ dbzpack bdat-pack battle-EN data/data/btl/bdat/EN/bdat.bin mods/my-mod/data/btl/
 
 ## Rules
 
-- **Load order:** lower `priority` first, then by folder name. When two mods change the same file, the later one wins; the list marks the
-  other one ("taken over") and says how many of its files it lost.
+- **Load order:** lower `priority` first, then by folder name. When two mods have the same file in `data/`, the later one wins; the list marks the
+  other one ("taken over") and says how many of its files it lost. `tables/`, `texts/` and `scripts/` of all mods add up; they work on the file as the
+  mods before left it.
 - **Release and version:** a mod made for the other release (EU / USA) or needing a newer version of the game is shown greyed out
   ("does not fit") with the reason, and not loaded.
 - **Saves:** a mod never writes into the save file. It only changes what the game reads from the card, so a save made with a mod stays
@@ -164,14 +292,13 @@ dbzpack bdat-pack battle-EN data/data/btl/bdat/EN/bdat.bin mods/my-mod/data/btl/
 
 The DS card holds a file name table (folders and names -> file numbers) and a file allocation table (file number -> start and end on the
 card). At the start the game reads every enabled mod's files, gives each one a place past the end of the ROM and changes its entry in the
-allocation table. Card reads of the table and of those places are answered from memory (`src/core/mods.c`); everything else is read from the
-ROM as before.
+allocation table; for new files both tables are built again. Card reads of the tables and of those places are answered from memory
+(`src/core/mods.c`); everything else is read from the ROM as before. Tables and texts are worked into the game's files by `src/core/modtables.c`, script
+changes are translated to the game's own script code by `src/core/modscript.c`. If something of a mod does not work, the list says what and in which line.
 
 ## Not yet
 
-- **New files** (a file the game does not have): the game finds its files by number from its own code and data, so a new file is only
-  useful together with changed game code. Planned with new characters.
-- **New characters, new battles, new maps:** need changed game data tables and code hooks; planned on the roadmap (step 15).
-- **Other formats** (maps' extra data, sounds) have no unpack tool yet: replace them as whole files. Sprites: the frames (which
-  tiles make a part, where parts sit, the timing) cannot be edited yet, and a sprite cannot get more tiles.
-- **Changed program code** (`arm9.bin` / `arm7.bin`): the program is recompiled to C when the game is built, so a mod cannot replace it.
+- **New playable characters:** the game's program knows its six fighters by number; tables and scripts alone cannot add a seventh.
+- **Other formats** (the maps' extra data, sounds) have no unpack tool yet: replace them as whole files.
+- **Changed program code** (`arm9.bin` / `arm7.bin`): the program is recompiled to C when the game is built, so a mod cannot replace it. Patches for
+  the whole ROM (`.xdelta`, `.ips`) that change the program do not work either; what they change in files can be made as a mod.

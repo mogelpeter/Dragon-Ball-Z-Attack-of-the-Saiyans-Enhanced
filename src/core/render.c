@@ -287,11 +287,12 @@ void rt_render_screens(uint32_t *top, uint32_t *bottom) {
     rt_video_state(&g_io, &g_pal, &g_vram, &g_oam); g_banks = rt_vram_banks();
     if (!env_ready) { env_ready = 1; dbg_on = getenv("DBZ_DBG") != NULL; if (getenv("DBZ_LAYERS")) layer_mask = (uint32_t)strtoul(getenv("DBZ_LAYERS"), 0, 16); }
     static uint32_t a[256 * 192], b[256 * 192], a_nt[256 * 192], b_nt[256 * 192];
-    if (getenv("DBZ_OAMLOG")) for (int e = 0; e < 2; e++) oam_log(e, rd32l(g_io + (e ? 0x1000 : 0)));
+    static int oam_dbg, regs_dbg, dbg_asked; if (!dbg_asked) { dbg_asked = 1; oam_dbg = getenv("DBZ_OAMLOG") != NULL; regs_dbg = getenv("DBZ_REGS") != NULL; }
+    if (oam_dbg) for (int e = 0; e < 2; e++) oam_log(e, rd32l(g_io + (e ? 0x1000 : 0)));
     rt_text_begin_frame(); for (int e = 0; e < 2; e++) for (int n = 0; n < 4; n++) text_canvas[e][n] = -1;
     skip_text = 0; m3d_out = m3d; under_out = under; render_engines(a, b);
     uint32_t powcnt = rd16(g_io + 0x304);
-    if (getenv("DBZ_REGS")) { fprintf(stderr, "[regs] powcnt %04X\n", powcnt); for (int e = 0; e < 2; e++) { uint32_t rb = e ? 0x1000 : 0; fprintf(stderr, "[regs] f %llu eng %c dispcnt %08X bgcnt %04X %04X %04X %04X winin %04X winout %04X mosaic %04X bldcnt %04X\n", rt_frame_no, 'A' + e, rd32l(g_io + rb), rd16(g_io + rb + 8), rd16(g_io + rb + 10), rd16(g_io + rb + 12), rd16(g_io + rb + 14), rd16(g_io + rb + 0x48), rd16(g_io + rb + 0x4A), rd16(g_io + rb + 0x4C), rd16(g_io + rb + 0x50)); } }
+    if (regs_dbg) { fprintf(stderr, "[regs] powcnt %04X\n", powcnt); for (int e = 0; e < 2; e++) { uint32_t rb = e ? 0x1000 : 0; fprintf(stderr, "[regs] f %llu eng %c dispcnt %08X bgcnt %04X %04X %04X %04X winin %04X winout %04X mosaic %04X bldcnt %04X\n", rt_frame_no, 'A' + e, rd32l(g_io + rb), rd16(g_io + rb + 8), rd16(g_io + rb + 10), rd16(g_io + rb + 12), rd16(g_io + rb + 14), rd16(g_io + rb + 0x48), rd16(g_io + rb + 0x4A), rd16(g_io + rb + 0x4C), rd16(g_io + rb + 0x50)); } }
     memcpy(top, (powcnt & 0x8000) ? a : b, sizeof a); memcpy(bottom, (powcnt & 0x8000) ? b : a, sizeof a);
     /* Enhanced mode: the screens that have something at hi-res again at hs times the size. Engine A's 3D layer comes from gx_hi (corrected by the ratio of the composed colour to the
        DS-resolution 3D colour, which keeps fades and blends); HD text: the pictures without the letters are the base and the letters are drawn on top from a TrueType font. */

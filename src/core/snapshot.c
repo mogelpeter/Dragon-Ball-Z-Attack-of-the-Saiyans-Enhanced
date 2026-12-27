@@ -116,7 +116,10 @@ static int lz_unpack(const uint8_t *in, size_t n, uint8_t *out, size_t outn) {  
 }
 
 /* ---- header ---- */
-static uint32_t cart_crc(void) { return crc32b(ram + 0x3FFE00, 0x15E); }
+static uint32_t cart_crc(void) {                                             /* the header as in the ROM: mods with new files change its places of the file tables */
+    uint8_t h[0x15E]; memcpy(h, ram + 0x3FFE00, sizeof h); const uint8_t *t = rt_mods_rom_tables(); if (t) memcpy(h + 0x40, t, 16);
+    return crc32b(h, sizeof h);
+}
 static void put32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 static void put64(uint8_t *p, uint64_t v) { memcpy(p, &v, 8); }
 static uint64_t get64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
@@ -205,7 +208,7 @@ int rt_snap_load(const char *path, const char *version, int force_mods, char *ms
         FAIL("This snapshot holds values this game never makes (it was changed or not made by this game). It was not loaded.");
     }
     rt_language = (int)rd32(h + 36);
-    gx_after_load();
+    gx_after_load(); rt_mods_after_load();
     arm7_playtime_loaded((int64_t)get64(h + 44), !h[HDR_CLOCK]);
     free(z); free(raw); free(cur.buf);
     msg[0] = 0; return 0;

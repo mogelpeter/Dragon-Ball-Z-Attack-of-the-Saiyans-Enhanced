@@ -33,9 +33,13 @@ pub fn decode(d: &[u8]) -> Result<Chr, String> {
     Ok(Chr { pals, tiles })
 }
 
-/// The original file with new palettes and tiles (same counts); everything else is kept byte for byte.
+/// The original file with new palettes (same count) and tiles (more are possible); everything else is kept byte for byte.
 pub fn encode(orig: &[u8], c: &Chr) -> Vec<u8> {
-    let mut d = orig.to_vec();
+    let end = 8 + 32 * c.pals.len() + 32 * u16::from_le_bytes([orig[6], orig[7]]) as usize;
+    let mut d = orig[..end].to_vec();
+    d.resize(8 + 32 * c.pals.len() + 32 * c.tiles.len(), 0);
+    d.extend_from_slice(&orig[end..]);
+    d[6..8].copy_from_slice(&(c.tiles.len() as u16).to_le_bytes());
     for (p, pal) in c.pals.iter().enumerate() {
         for (i, w) in pal.iter().enumerate() { d[8 + p * 32 + i * 2..][..2].copy_from_slice(&w.to_le_bytes()); }
     }

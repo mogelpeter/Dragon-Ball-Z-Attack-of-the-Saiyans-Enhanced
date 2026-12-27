@@ -52,6 +52,7 @@ void settings_load(const char *dir) {
         else if (!strcmp(k, "update_check")) g_set.update_check = n != 0;
         else if (!strcmp(k, "snap_slot")) g_set.snap_slot = n < 1 ? 1 : n > 8 ? 8 : n;
         else if (!strcmp(k, "snap_auto")) g_set.snap_auto = n <= 0 ? 0 : n > 120 ? 120 : n;
+        else if (!strcmp(k, "mods_given")) snprintf(g_set.mods_given, sizeof g_set.mods_given, "%s", v);
         else if (!strcmp(k, "mods_off")) snprintf(g_set.mods_off, sizeof g_set.mods_off, "%s", v);
         else if (!strcmp(k, "rom")) snprintf(g_set.rom, sizeof g_set.rom, "%s", v);
     }
@@ -81,6 +82,7 @@ void settings_save(void) {
     fprintf(f, "# save slot 1 to 5 (Game > Save slot): each has its own save file\nsave_slot = %d\n", g_set.save_slot);
     fprintf(f, "# snapshots (Game > Snapshots): the quick slot 1 to 8 (F5 takes, F7 loads), and an automatic snapshot every N minutes of play (0 = off)\nsnap_slot = %d\nsnap_auto = %d\n", g_set.snap_slot, g_set.snap_auto);
     fprintf(f, "# mods turned off (folder names in the mods folder, separated by ;), set in Game > Mods\nmods_off = %s\n", g_set.mods_off);
+    fprintf(f, "# mods that came with the game and were put into the mods folder once\nmods_given = %s\n", g_set.mods_given);
     fprintf(f, "# path of your ROM; empty = the first .nds in the rom folder next to game\nrom = %s\n", g_set.rom);
     fclose(f);
 }

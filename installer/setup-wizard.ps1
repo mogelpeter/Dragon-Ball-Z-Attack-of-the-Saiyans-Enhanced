@@ -4,11 +4,13 @@
 param([switch]$Test)
 
 $ErrorActionPreference = 'Stop'
+$env:PSModulePath = "$PSHOME\Modules"          # started from PowerShell 7 or the game, the path names modules this PowerShell cannot load
 $Project = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $AppName = 'Dragon Ball Z - Attack of the Saiyans Enhanced'
 $ShortName = 'DBZ Enhanced'
 $FolderName = 'DBZ-Enhanced'
 $KnownCodes = @{ 'BRPP' = 'Europe'; 'BRPE' = 'USA' }   # the two supported releases
+$RepoUrl = 'https://github.com/mogelpeter/Dragon-Ball-Z-Attack-of-the-Saiyans-Enhanced'
 $UninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\DBZ-Enhanced'
 
 # ---------------------------------------------------------------- checks (no window needed)
@@ -26,8 +28,12 @@ function Test-Rom([string]$Path) {
     if ($KnownCodes.ContainsKey($code)) { return @{ Ok = $true; Warn = $false; Text = "Dragon Ball Z - Attack of the Saiyans ($($KnownCodes[$code])), game code $code." } }
     return @{ Ok = $true; Warn = $true; Text = "This is '$title' (game code '$code'). Only the European (BRPP) and USA (BRPE) versions are supported: another one will most likely not run, but you can try." }
 }
-function Get-DefaultFolder { return (Join-Path ([Environment]::GetFolderPath('MyDocuments')) $FolderName) }
 function Get-LocalFolder { return (Join-Path $env:USERPROFILE $FolderName) }
+function Get-DefaultFolder {                 # Documents, unless OneDrive uploads it
+    $d = Join-Path ([Environment]::GetFolderPath('MyDocuments')) $FolderName
+    foreach ($od in @($env:OneDrive, $env:OneDriveConsumer, $env:OneDriveCommercial)) { if (Test-Under $d $od) { return (Get-LocalFolder) } }
+    return $d
+}
 function Test-Under([string]$Path, [string]$Root) {
     if (-not $Root) { return $false }
     return ($Path.TrimEnd('\') + '\').StartsWith(($Root.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase)
@@ -37,6 +43,8 @@ function Test-Folder([string]$Path) {
     if (-not $Path) { $r.Ok = $false; $r.Text = 'Choose a folder.'; return $r }
     try { $full = [IO.Path]::GetFullPath($Path) } catch { $r.Ok = $false; $r.Text = 'That is not a folder path.'; return $r }
     if ($full.TrimEnd('\').Length -le 3) { $r.Ok = $false; $r.Text = 'Choose a folder, not a whole drive.'; return $r }
+    if ($full.Length -gt 120) { $r.Ok = $false; $r.Text = 'This path is too long for the build tools. Choose a folder nearer to the start of the drive.'; return $r }
+    if ($full -match '[%!^]') { $r.Ok = $false; $r.Text = 'The build tools cannot work in a folder with % ! or ^ in its path. Choose another one.'; return $r }
     foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:windir, $env:ProgramData)) {
         if (Test-Under $full $root) { $r.Ok = $false; $r.Text = "Windows protects this folder: the game couldn't save there. Choose another one, such as your Documents."; return $r }
     }
@@ -97,15 +105,73 @@ function Register-Uninstall([string]$Dest) {
     Set-ItemProperty -Path $UninstallKey -Name NoModify -Value 1 -Type DWord
     Set-ItemProperty -Path $UninstallKey -Name NoRepair -Value 1 -Type DWord
 }
-# Progress from prepare.ps1's output: @{ Step 0-3; Line; Done }
+# Progress from prepare.ps1's output: @{ Step 0-3; Line; Done; Why }: Why is the reason it stopped (its "!! " line)
 function Read-Progress([string]$Log) {
-    $p = @{ Step = 0; Line = 'Starting...'; Done = $false }
+    $p = @{ Step = 0; Line = 'Starting...'; Done = $false; Why = '' }
     foreach ($line in ($Log -split "`r?`n")) {
         if ($line -match '^== Checking') { $p.Step = 0 } elseif ($line -match '^== Reading') { $p.Step = 1 } elseif ($line -match '^== Recompiling') { $p.Step = 2 }
         elseif ($line -match '^== Putting') { $p.Step = 3 } elseif ($line -match '^== Done') { $p.Step = 4; $p.Done = $true }
         if ($line -match '^(== |   [A-Z])') { $p.Line = $line.Trim().TrimStart('=', ' ') }
+        if ($line -match '^!! (.+)$') { $p.Why = $Matches[1] }
     }
     return $p
+}
+
+# ---------------------------------------------------------------- the report of a failed setup (nothing is sent by itself)
+function Read-LogText([string]$File) {       # the compilers write UTF-8, Windows' own programs the old code page of the console: decided line by line
+    try { $fs = [IO.File]::Open($File, 'Open', 'Read', 'ReadWrite'); try { $ms = New-Object IO.MemoryStream; $fs.CopyTo($ms); $b = $ms.ToArray() } finally { $fs.Close() } } catch { return '' }
+    $utf = New-Object Text.UTF8Encoding($false, $true)
+    try { return $utf.GetString($b) } catch { }
+    try { $oem = [Text.Encoding]::GetEncoding([int](Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Nls\CodePage').OEMCP) } catch { $oem = [Text.Encoding]::GetEncoding(850) }
+    $l1 = [Text.Encoding]::GetEncoding(28591)
+    return (($l1.GetString($b) -split "`n" | ForEach-Object { $x = $l1.GetBytes($_); try { $utf.GetString($x) } catch { $oem.GetString($x) } }) -join "`n")
+}
+function Get-PrivateWords {                  # what names this person or PC: the text to hide and what stands there instead
+    $w = @()
+    if ($state) { $w += , @($state.Rom, '<ROM file>'); $w += , @($state.Folder, '<game folder>') }
+    $w += , @($Project, '<setup folder>'); $w += , @($env:USERPROFILE, '<user folder>'); $w += , @($env:OneDrive, '<OneDrive>')
+    $full = ''; try { $full = (Get-CimInstance Win32_UserAccount -Filter "LocalAccount=True AND Name='$($env:USERNAME -replace "'", "\'")'" -OperationTimeoutSec 5).FullName } catch { }
+    $w += , @($full, '<user>'); foreach ($part in @($full -split '\s+')) { $w += , @($part, '<user>') }
+    $w += , @($env:USERNAME, '<user>'); $w += , @($env:COMPUTERNAME, '<PC>'); $w += , @($env:USERDOMAIN, '<PC>'); $w += , @($env:USERDNSDOMAIN, '<PC>')
+    return $w
+}
+function Hide-Private([string]$Text, $Words = (Get-PrivateWords)) {
+    foreach ($w in $Words) {                 # paths first; also with / or doubled \ as some programs write them
+        if (-not $w[0] -or $w[0].Length -lt 3) { continue }
+        $rx = (($w[0].TrimEnd('\') -split '[\\/]+' | ForEach-Object { [regex]::Escape($_) }) -join '[\\/]+')
+        $Text = [regex]::Replace($Text, "(?<![\p{L}\p{N}])$rx(?![\p{L}\p{N}])", $w[1].Replace('$', '$$'), 'IgnoreCase')
+    }
+    $Text = $Text -replace '(?i)([\\/]+Users[\\/]+)(?!<user>|Public\b)[^\\/"''<>|:*?\r\n]+', '$1<user>'      # any user's folder, also in its short form (NAME~1)
+    $Text = $Text -replace '(?i)(\w+://)[^/\s:@]+(:[^/\s@]*)?@', '$1<login>@'                                 # a proxy with its password
+    $Text = $Text -replace '[\w.+-]+@[\w-]+(\.[\w-]+)+', '<e-mail>'
+    $Text = $Text -replace '\bS-1-5-21-[\d-]+', '<account>'
+    return ($Text -replace '(?<![\d.])((25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])', '<IP address>')      # versions such as 10.0.22621.0 are none
+}
+function Get-Facts {                         # what usually explains a failed build; nothing that names the person
+    $o = @(); $ver = try { (Get-Content -LiteralPath (Join-Path $Project 'VERSION') -Raw).Trim() } catch { '?' }
+    $cpu = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+    $o += "Version: $ver"; $o += "Windows: $([Environment]::OSVersion.Version) $cpu, language $((Get-UICulture).Name), PowerShell $($PSVersionTable.PSVersion)"
+    $f = $state.Folder; $free = try { '{0:N1} GB free' -f ((New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($f))).AvailableFreeSpace / 1GB) } catch { 'free space unknown' }
+    $o += "Folder: $($f.Length) letters$(if ($f -match ' ') { ', spaces' })$(if ($f -match '[^\x20-\x7E]') { ', special letters' })$(if (Test-Under $f $env:OneDrive) { ', in OneDrive' }), $free"
+    $o += "ROM: $((Test-Rom $state.Rom).Text)"
+    foreach ($t in 'winget', 'cargo', 'rustup', 'clang') { $c = Get-Command $t -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; $o += "${t}: $(if ($c) { $c.Source } else { 'not found' })" }
+    $vw = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    $o += "Visual Studio: $(if (Test-Path $vw) { @(& $vw -all -products * -format value -property installationVersion 2>$null) -join ', ' } else { 'not found' })"
+    return $o
+}
+function New-Report([string]$Why) {          # the report as text, private things hidden
+    $t = @("$AppName - report of a failed setup", '', "Stopped: $Why", '') + (Get-Facts) + @('', '---- log ----', (Read-LogText $state.Log), '', '---- errors ----', (Read-LogText $state.Err))
+    return ((Hide-Private ($t -join "`n")) -replace "`r?`n", "`r`n")
+}
+function Save-Report([string]$Text, [string]$File) { [IO.File]::WriteAllText($File, $Text, (New-Object Text.UTF8Encoding($true))) }
+function Get-IssueUrl([string]$Why) {        # a filled in GitHub issue; short, because Windows cuts long addresses: the file has the rest
+    $why = (Hide-Private $Why) -replace '\s+', ' '; $facts = @(Get-Facts | Select-Object -First 3 | ForEach-Object { Hide-Private $_ }) -join "`n"
+    for ($n = 500; ; $n -= 50) {
+        $w = if ($why.Length -gt $n) { $why.Substring(0, $n) + '...' } else { $why }
+        $body = "Setup stopped:`n> $w`n`n$facts`n`n**Please drag the file dbz-setup-report.txt from the opened folder in here.**`n"
+        $u = "$RepoUrl/issues/new?labels=bug&title=" + [Uri]::EscapeDataString('Setup failed: ' + $why.Substring(0, [math]::Min(70, $why.Length))) + '&body=' + [Uri]::EscapeDataString($body)
+        if ($u.Length -le 1900 -or $n -le 50) { return $u }
+    }
 }
 
 if ($Test) { return }
@@ -120,7 +186,10 @@ Add-Type -Name Native -Namespace Wiz -MemberDefinition @'
 try { [void][Wiz.Native]::SetProcessDPIAware() } catch { }
 [System.Windows.Forms.Application]::EnableVisualStyles()
 trap {
-    [void][System.Windows.Forms.MessageBox]::Show("Setup hit a problem: $($_.Exception.Message)", $AppName, 'OK', 'Error')
+    $why = $_.Exception.Message
+    if ([System.Windows.Forms.MessageBox]::Show("Setup hit a problem: $why`n`nMake a report file for the developers? Your name, folders and other private things are hidden in it, and nothing is sent.", $AppName, 'YesNo', 'Error') -eq 'Yes') {
+        try { $f = Join-Path $env:TEMP 'dbz-setup-report.txt'; Save-Report (New-Report $why) $f; Start-Process explorer.exe "/select,`"$f`"" } catch { }
+    }
     exit 1
 }
 function C([int]$r, [int]$g, [int]$b) { return [System.Drawing.Color]::FromArgb($r, $g, $b) }
@@ -133,7 +202,13 @@ $g = $form.CreateGraphics(); $scale = $g.DpiX / 96.0; $g.Dispose()
 function S([double]$n) { return [int]($n * $scale) }
 $form.ClientSize = New-Object System.Drawing.Size((S 660), (S 480))
 $form.FormBorderStyle = 'FixedDialog'; $form.MaximizeBox = $false; $form.StartPosition = 'CenterScreen'
-$form.Add_HandleCreated({ $v = 1; [void][Wiz.Native]::DwmSetWindowAttribute($form.Handle, 20, [ref]$v, 4) })
+function Set-DarkTitle {                      # 20: Windows 10 2004 and newer, 19: before that; the frame colours: Windows 11
+    try {
+        $v = 1; if ([Wiz.Native]::DwmSetWindowAttribute($form.Handle, 20, [ref]$v, 4) -ne 0) { [void][Wiz.Native]::DwmSetWindowAttribute($form.Handle, 19, [ref]$v, 4) }
+        $v = 0x2B2626; [void][Wiz.Native]::DwmSetWindowAttribute($form.Handle, 35, [ref]$v, 4); $v = 0xF0EBEB; [void][Wiz.Native]::DwmSetWindowAttribute($form.Handle, 36, [ref]$v, 4)
+    } catch { }
+}
+$form.Add_HandleCreated({ Set-DarkTitle }); Set-DarkTitle      # the window has its handle already (CreateGraphics above made it)
 
 function Style-Button($b, [bool]$primary = $false) {
     $b.FlatStyle = 'Flat'; $b.FlatAppearance.BorderSize = 1; $b.FlatAppearance.BorderColor = $(if ($primary) { $cAccent } else { C 80 80 90 })
@@ -159,7 +234,7 @@ function New-Label([string]$Text, [int]$Y, [int]$H, [switch]$Bold, $Color) {
     $body.Controls.Add($l); return $l
 }
 
-$state = @{ Page = 0; Rom = ''; RomOk = $false; Folder = (Get-DefaultFolder); Desktop = $true; StartMenu = $true; Proc = $null; Log = ''; Err = ''; Timer = $null; Play = $true }
+$state = @{ Page = 0; Rom = ''; RomOk = $false; Folder = (Get-DefaultFolder); Desktop = $true; StartMenu = $true; Proc = $null; Log = ''; Err = ''; Why = ''; Timer = $null; Play = $true }
 if ($env:DBZ_SETUP_ROM) { $state.Rom = $env:DBZ_SETUP_ROM }              # test hooks: preset ROM and folder
 if ($env:DBZ_SETUP_DIR) { $state.Folder = $env:DBZ_SETUP_DIR }
 $pages = @('Welcome', 'Rom', 'Folder', 'Options', 'Install', 'Done')
@@ -222,17 +297,42 @@ function Show-Options {
     [void](New-Label ("Ready to install:`n   ROM:      $($state.Rom)`n   Folder:   $($state.Folder)") (S 100) (S 80) -Color $cDim)
     $btnBack.Enabled = $true; $btnNext.Text = 'Install'; $btnNext.Enabled = $true
 }
+function Show-Failure([string]$Why) {         # why it stopped, and a report to share if the player wants to
+    $title.Text = 'Something went wrong'; $subtitle.Text = 'Nothing is lost: you can go back and try again.'; $state.Why = $Why
+    $line.ForeColor = $cBad; $line.Height = (S 92); $line.Text = "Setup stopped: $Why"; $btnBack.Enabled = $true; $btnCancel.Text = 'Close'
+    $note = New-Label "You can share a report with the developers. Your name, folders, PC name and addresses are hidden in it. Nothing is sent until you do it yourself." (S 242) (S 40) -Color $cDim
+    $make = { $form.Cursor = 'WaitCursor'; try { New-Report $state.Why } finally { $form.Cursor = 'Default' } }
+    $tell = { param($t) $note.ForeColor = $cOk; $note.Text = $t }.GetNewClosure()
+    $oops = { param($e) $note.ForeColor = $cBad; $note.Text = "That did not work: $($e.Exception.Message)" }.GetNewClosure()
+    $defs = @(
+        @('Look at it', { try { $f = Join-Path $env:TEMP 'dbz-setup-report.txt'; Save-Report (& $make) $f; Start-Process notepad.exe "`"$f`"" } catch { & $oops $_ } }.GetNewClosure()),
+        @('Save as file...', {
+            try {
+                $d = New-Object System.Windows.Forms.SaveFileDialog; $d.FileName = 'dbz-setup-report.txt'; $d.Filter = 'Text (*.txt)|*.txt'; $d.Title = 'Save the report'; $d.InitialDirectory = [Environment]::GetFolderPath('Desktop')
+                if ($d.ShowDialog($form) -eq 'OK') { Save-Report (& $make) $d.FileName; & $tell "Saved: $($d.FileName)`nYou can send this file, for example on Discord." }
+            } catch { & $oops $_ }
+        }.GetNewClosure()),
+        @('Report on GitHub...', {
+            try {
+                $dir = Join-Path $env:TEMP 'dbz-setup-report'; New-Item -ItemType Directory -Force -Path $dir | Out-Null; $f = Join-Path $dir 'dbz-setup-report.txt'
+                Save-Report (& $make) $f; Start-Process explorer.exe "/select,`"$f`""; Start-Process (Get-IssueUrl $state.Why)
+                & $tell 'Your browser opens a filled in issue (a GitHub account is needed). Drag the file from the opened folder into it, then choose Create.'
+            } catch { & $oops $_ }
+        }.GetNewClosure()))
+    $x = 0; foreach ($def in $defs) { $b = New-Object System.Windows.Forms.Button; $b.Text = $def[0]; $b.SetBounds($x, (S 290), (S 170), (S 32)); Style-Button $b; $b.Add_Click($def[1]); $body.Controls.Add($b); $x += (S 180) }
+}
 function Show-Install {
     $title.Text = 'Installing...'; $subtitle.Text = 'This takes a while the first time. You can leave this window open and do something else.'
     $steps = @('Build tools (installed once)', 'Reading your ROM', 'Recompiling the game code', 'Putting the game together')
     $script:labels = @(); for ($i = 0; $i -lt $steps.Count; $i++) { $script:labels += (New-Label ("   o  " + $steps[$i]) ($i * (S 28)) (S 26)) }
     $script:trackBg = $trackBg = New-Object System.Windows.Forms.Panel; $trackBg.SetBounds(0, (S 125), (S 612), (S 12)); $trackBg.BackColor = $cPanel
     $script:fill = $fill = New-Object System.Windows.Forms.Panel; $fill.SetBounds(0, 0, 0, (S 12)); $fill.BackColor = $cAccent; $trackBg.Controls.Add($fill); $body.Controls.Add($trackBg)
-    $script:line = New-Label 'Starting...' (S 145) (S 50) -Color $cDim
+    $script:line = New-Label 'Starting...' (S 145) (S 180) -Color $cDim
     $script:steps = $steps
     $btnBack.Enabled = $false; $btnNext.Enabled = $false; $btnCancel.Text = 'Cancel'
-    Copy-Project $state.Folder
     $state.Log = Join-Path $env:TEMP 'dbz-setup.log'; $state.Err = Join-Path $env:TEMP 'dbz-setup-err.log'
+    Remove-Item -LiteralPath $state.Log, $state.Err -Force -ErrorAction SilentlyContinue      # of an earlier try
+    try { Copy-Project $state.Folder } catch { Show-Failure $_.Exception.Message; return }
     $ps = Join-Path $env:windir 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $state.Proc = Start-Process $ps -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $state.Folder 'installer\prepare.ps1')`"", '-Rom', "`"$($state.Rom)`"", '-Dest', "`"$($state.Folder)`"") -WindowStyle Hidden -PassThru -RedirectStandardOutput $state.Log -RedirectStandardError $state.Err
     $null = $state.Proc.Handle                      # keeps the exit code readable after the process ends
@@ -249,9 +349,9 @@ function Show-Install {
             $t.Stop()
             if ($state.Proc.ExitCode -eq 0 -and $p.Done) { $fill.Width = $trackBg.Width; Go-Page 5 }
             else {
-                $err = ''; try { $err = (Get-Content -LiteralPath $state.Err -Tail 6 -ErrorAction Stop) -join "`n" } catch { }
-                $line.ForeColor = $cBad; $line.Text = "Setup stopped: $err`nThe full log is $($state.Log)"; $title.Text = 'Something went wrong'
-                $btnBack.Enabled = $true; $btnCancel.Text = 'Close'
+                $err = (Read-Progress (Read-LogText $state.Log)).Why
+                if (-not $err) { $err = @((Read-LogText $state.Err) -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 4) -join "`n" }
+                Show-Failure $err
             }
         }
     })
@@ -299,7 +399,7 @@ if ($env:DBZ_SETUP_AUTO) {
         $script:ticks++
         $key = "$($state.Page)-$($title.Text)"
         if (-not $script:shotDone[$key]) { $script:shotDone[$key] = 1; Save-Page ("page{0}-{1}" -f $state.Page, ($title.Text -replace '[^A-Za-z]', '')); Add-Content (Join-Path $rep 'report.txt') "page $($state.Page): $($title.Text) | next=$($btnNext.Enabled)" }
-        if ($title.Text -eq 'Something went wrong') { Add-Content (Join-Path $rep 'report.txt') "FAIL: $($script:line.Text)"; $auto.Stop(); $form.Close(); return }
+        if ($title.Text -eq 'Something went wrong') { Add-Content (Join-Path $rep 'report.txt') "FAIL: $($script:line.Text)"; Save-Report (New-Report $state.Why) (Join-Path $rep 'dbz-setup-report.txt'); Add-Content (Join-Path $rep 'report.txt') (Get-IssueUrl $state.Why); $auto.Stop(); $form.Close(); return }
         if ($script:ticks -gt 1500) { Add-Content (Join-Path $rep 'report.txt') 'FAIL: timeout'; $auto.Stop(); $form.Close(); return }
         if ($state.Page -eq 4) { return }                                  # installing: wait
         if ($state.Page -eq 5) { $state.Play = $false; Add-Content (Join-Path $rep 'report.txt') 'DONE'; $auto.Stop(); $btnNext.PerformClick(); return }
