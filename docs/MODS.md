@@ -19,9 +19,10 @@ game/
       tables/enemy_param.tsv    single cells of the battle data, see "Tables"
       texts/EN.txt              single texts of the scripts, see "Texts"
       scripts/anything.txt      functions of the scripts, changed or new, see "Scripts"
+      sprites/anything.txt      colours, own pictures and marks of sprites, or a copy as a new one, see "Sprites as text"
 ```
 
-A mod needs only the parts it uses. `tables/`, `texts/` and `scripts/` are better than whole files where they are enough: they work with both
+A mod needs only the parts it uses. `tables/`, `texts/`, `scripts/` and `sprites/` are better than whole files where they are enough: they work with both
 releases and all languages, several mods can change the same file, and they hold nothing of the game.
 
 The paths under `data/` are the game's own paths, the same as in the `data` folder the installer extracts next to `dbz.exe`
@@ -37,6 +38,12 @@ They are put into the mods folder once, turned off. They are also small examples
 | Developer room | Hold SELECT while Kame House loads: the developers' test room (maps, events, fights, items, party) | a script |
 | Quick training | Skills cost half the AP, fights give twice the EXP and AP | tables |
 | Hard mode | Enemies and bosses have half as much HP again, hit harder and are a bit quicker | tables |
+| Story mode | Enemies and bosses have a third less HP and hit softer | tables |
+| Generous bosses | Bosses give three times the zeni and AP and half as much EXP again | tables |
+| Majin Buu | A new boss: from level 20 on the turtle at Kame House asks whether you want to face him | a sprite, tables, a script |
+| Dream fights | The turtle offers fights for a strong party: Broly, two Saiyans at once, the Great Ape, Pilaf's gang, and a machine that is in the game's files but in no fight | a sprite, tables, a script |
+
+Losing one of the turtle's fights ends the game as any lost fight does, so save before. *Majin Buu* and *Dream fights* both speak through the turtle.
 
 A mod of these you delete does not come back.
 
@@ -83,6 +90,21 @@ row	hp	exp
 - The file is used for every language. Texts: a column `text` for all languages, or `en`, `us`, `fr`, `gr`, `it`, `sp` for one each. In
   `tables/EN/<table>.tsv` it is only for that language.
 - The whole database must stay within 128 KiB (the English one has 101).
+
+### Attacks of an enemy
+
+What an enemy's attacks do is not in the tables but in two files with one record for each line. A new enemy on an empty line has none and
+hurts nobody. `tables/boss_moves.tsv` (lines of `boss_param`) and `tables/enemy_moves.tsv` (lines of `enemy_param`) give it those of another:
+
+```
+row	like
+44	38
+45	enemy 12
+```
+
+Line 44 attacks like boss line 38, line 45 like line 12 of `enemy_param`. The attacks follow the marks in the sprite's frames (below), so take
+those of an enemy that moves alike. In scripts an enemy's number is its line of `enemy_param` + 1, or its line of `boss_param` + 174; `name_id` is
+the line of `character_name` + 1. Lines 44 to 54 of `boss_param` are free.
 
 ## Texts
 
@@ -133,6 +155,32 @@ before main:
   arguments, is refused with the line number.
 - A script of a map can have 32 KB, a script of a fight (`script/bat/`) 8 KB; the game has no more memory for them.
 - A script mod can change the story's progress, and that is saved. Try it with a copy of your save.
+
+## Sprites as text
+
+`sprites/<any name>.txt` changes a sprite of the game, or makes a new one out of it, without a picture file:
+
+```
+[btl/ene/ene221_03.chr = btl/ene/ene221_02.chr]
+colour 9 = F48CBC
+picture horn
+    .11.
+    1221
+    1221
+put horn at -4 -12 mark 1
+```
+
+| Line | What it does |
+|---|---|
+| `[file.chr]` | the lines below change this sprite |
+| `[new.chr = file.chr]` | the lines below change a copy; the old one stays as it is |
+| `colour 9 = RRGGBB` | colour 9 of palette 0; `colour 2:9 = ...` of palette 2 |
+| `picture <name>` | a picture of your own, the rows below it: `1`-`9`, `A`-`F` = the sprite's colours, `.` = see-through, at most 64 x 64 |
+| `put <picture> at <x> <y>` | puts it into the frames. Optional: `mark n` (the place counts from this mark, frames without it are left out), `animation n`, `frame n`, `behind`. The last line that fits a frame counts |
+| `mark <n> at <x> <y> animation <n>` | sets a mark in all frames of the animation, or in one with `frame <n>` at the end |
+
+A `put` or `mark` line that fits no frame is reported in the mods list. `dbzpack frames` shows a sprite's animations, frames and marks. Mark 1 is above the head, 5 starts an attack, 10 to 13 are its parts, 15 is the
+place on the ground. An attack without these marks does nothing.
 
 ## Pictures: dbzpack
 
@@ -278,7 +326,7 @@ dbzpack bdat-pack battle-EN data/data/btl/bdat/EN/bdat.bin mods/my-mod/data/btl/
 ## Rules
 
 - **Load order:** lower `priority` first, then by folder name. When two mods have the same file in `data/`, the later one wins; the list marks the
-  other one ("taken over") and says how many of its files it lost. `tables/`, `texts/` and `scripts/` of all mods add up; they work on the file as the
+  other one ("taken over") and says how many of its files it lost. `sprites/`, `tables/`, `texts/` and `scripts/` of all mods add up; they work on the file as the
   mods before left it.
 - **Release and version:** a mod made for the other release (EU / USA) or needing a newer version of the game is shown greyed out
   ("does not fit") with the reason, and not loaded.
@@ -294,7 +342,7 @@ The DS card holds a file name table (folders and names -> file numbers) and a fi
 card). At the start the game reads every enabled mod's files, gives each one a place past the end of the ROM and changes its entry in the
 allocation table; for new files both tables are built again. Card reads of the tables and of those places are answered from memory
 (`src/core/mods.c`); everything else is read from the ROM as before. Tables and texts are worked into the game's files by `src/core/modtables.c`, script
-changes are translated to the game's own script code by `src/core/modscript.c`. If something of a mod does not work, the list says what and in which line.
+changes are translated to the game's own script code by `src/core/modscript.c`, sprites are changed by `src/core/modsprite.c`. If something of a mod does not work, the list says what and in which line.
 
 ## Not yet
 

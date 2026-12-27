@@ -514,7 +514,7 @@ static void md_builtin(void) {
     const int n = (int)(sizeof builtin_mods / sizeof *builtin_mods);
     for (int i = 0, k; i < n; i = k) {
         const char *folder = builtin_mods[i].folder; for (k = i; k < n && !strcmp(builtin_mods[k].folder, folder); k++) {}
-        char had[200], me[80], d[900]; snprintf(had, sizeof had, ";%s;", g_set.mods_given); snprintf(me, sizeof me, ";%s;", folder); if (strstr(had, me)) continue;
+        char had[440], me[80], d[900]; snprintf(had, sizeof had, ";%s;", g_set.mods_given); snprintf(me, sizeof me, ";%s;", folder); if (strstr(had, me)) continue;
         size_t g = strlen(g_set.mods_given), o = strlen(g_set.mods_off); if (g + strlen(folder) + 2 > sizeof g_set.mods_given || o + strlen(folder) + 2 > sizeof g_set.mods_off) continue;
         snprintf(d, sizeof d, "%s/%s", md_dir, folder); int off = 0;
         if (SDL_GetPathInfo(d, NULL)) {                                  /* there already: ours when the settings were lost (then off again), else the player's own */
@@ -569,7 +569,7 @@ static void md_draw(void) {
     if (m->problem[0]) n += snprintf(note + n, sizeof note - n, "  %s", m->problem);
     if (m->lost) n += snprintf(note + n, sizeof note - n, "  %d of its files are changed by a mod later in the load order too (that one wins).", m->lost);
     if (m->nnew) n += snprintf(note + n, sizeof note - n, "  %d of its files %s new to the game.", m->nnew, m->nnew == 1 ? "is" : "are");
-    if (m->ncells) n += snprintf(note + n, sizeof note - n, "  %d changes in tables, texts and scripts.", m->ncells);
+    if (m->ncells) n += snprintf(note + n, sizeof note - n, "  %d changes in tables, texts, scripts and sprites.", m->ncells);
     ui_list("Mods", info, rows, g_nmods, md_sel, &md_top, note, "Enter / A: on / off    O: open the mods folder    Esc / B: close");
 }
 /* ---- Snapshots (save states, snapshot.h): <game>/snapshots/<save name>/slot1..8, auto1..3 and undo .dbzs. Taken and loaded between two frames,

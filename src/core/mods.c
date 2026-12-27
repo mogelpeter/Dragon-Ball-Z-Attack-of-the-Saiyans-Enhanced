@@ -3,11 +3,12 @@
    address on the card). A replaced file gets a new place past the end of the ROM file and its FAT entry is changed. The game opens its files by
    path, so new files work too: both tables are built again with them at a place of their own (TAB_FAT, TAB_FNT) and the cartridge header in RAM
    names that place. Card reads of the tables and of the mods' files are answered from memory: the game sees an ordinary card.
-   Tables (tables/), texts (texts/) and script changes (scripts/) of all mods are worked into the game's own files one after the other
-   (modtables.c, modscript.c). GPL-3.0-or-later. */
+   Tables (tables/), texts (texts/), script changes (scripts/) and sprite changes (sprites/) of all mods are worked into the game's own files one
+   after the other (modtables.c, modscript.c, modsprite.c). GPL-3.0-or-later. */
 #include "mods.h"
 #include "modtables.h"
 #include "modscript.h"
+#include "modsprite.h"
 #include "machine.h"
 #include <stdlib.h>
 #include <string.h>
@@ -283,6 +284,30 @@ static void add_file(const char *full, const char *rel, void *ud) {
 /* tables/<table>.tsv: into the battle data of every language; tables/<language>/<table>.tsv: of that language only */
 static const char *const langs[] = { "EN", "FR", "GR", "IT", "SP", "US" };
 #define NLANG 6
+/* tables/boss_moves.tsv and enemy_moves.tsv: "row <tab> like": the attacks of a line of boss_param / enemy_param are those of another ("38", or
+   "enemy 12" / "boss 38" out of the other table). They are not in the battle data but in two files with 6 / 4 attacks of 5 hits of 30 bytes per
+   line; a line without them hits nothing. */
+static const uint8_t *moves_now(int boss, size_t *n, uint8_t **tmp) {
+    *tmp = NULL; int id = fs_lookup(boss ? "btl/ene/bossEff.bin" : "btl/ene/eneEff.bin"); return id < 0 ? NULL : file_now((uint32_t)id, n, tmp);
+}
+static void add_moves(ModInfo *m, const char *rel, int boss, char *t) {
+    const size_t rec[2] = { 600, 900 }; size_t n[2]; uint8_t *tmp[2]; const uint8_t *cur[2]; for (int i = 0; i < 2; i++) cur[i] = moves_now(i, &n[i], &tmp[i]);
+    size_t nn = cur[boss] ? n[boss] : 0; uint8_t *neu = cur[0] && cur[1] && nn ? malloc(nn) : NULL; char e2[200] = ""; int cells = 0, line = 1;
+    if (neu) memcpy(neu, cur[boss], nn); else snprintf(e2, sizeof e2, "tables/%.80s: this game has no such file", rel);
+    for (char *p = t + (strncmp(t, "\xEF\xBB\xBF", 3) ? 0 : 3), *next; neu && *p; p = next, line++) {
+        char *e = p + strcspn(p, "\n"); next = *e ? e + 1 : e; *e = 0; p = trim(p); if (!*p || *p == '#' || !_strnicmp(p, "row", 3)) continue;
+        char *z; long row = strtol(p, &z, 10); int from = boss; char *q = z + strspn(z, " \t"); int ok = z > p && q > z;
+        if (!_strnicmp(q, "boss ", 5)) { from = 1; q += 5; } else if (!_strnicmp(q, "enemy ", 6)) { from = 0; q += 6; }
+        long like = ok ? strtol(q, &z, 10) : -1; ok = ok && z > q && !*z;
+        if (!ok || row < 0 || like < 0 || (size_t)row >= nn / rec[boss] || (size_t)like >= n[from] / rec[from]) { snprintf(e2, sizeof e2, "tables/%.80s: line %d: two lines of the tables expected, such as \"44\" and \"38\" or \"enemy 12\"", rel, line); break; }
+        uint8_t *to = neu + (size_t)row * rec[boss]; uint8_t mv[900]; memcpy(mv, (from == boss ? neu : cur[from]) + (size_t)like * rec[from], rec[from]);      /* (a line set further up counts) */
+        memset(to, 0, rec[boss]); memcpy(to, mv, rec[from] < rec[boss] ? rec[from] : rec[boss]);
+        cells++;
+    }
+    if (e2[0]) problem(m, "", e2);
+    if (cells && replace_file((uint32_t)fs_lookup(boss ? "btl/ene/bossEff.bin" : "btl/ene/eneEff.bin"), neu, nn, cur_mod)) m->ncells += cells; else if (!cells) free(neu);
+    free(tmp[0]); free(tmp[1]);
+}
 static void add_table(const char *full, const char *rel, void *ud) {
     (void)ud; ModInfo *m = &g_mods[cur_mod]; size_t l = strlen(rel); if (l < 5 || _stricmp(rel + l - 4, ".tsv")) return;
     m->nedits++; if (!cur_load) return;
@@ -290,6 +315,7 @@ static void add_table(const char *full, const char *rel, void *ud) {
     if (base) { for (int i = 0; i < NLANG; i++) if (strlen(langs[i]) == (size_t)(base - rel) && !_strnicmp(rel, langs[i], (size_t)(base - rel))) only = i; if (only < 0) { problem(m, "Not a language folder (EN, FR, GR, IT, SP, US): tables/", rel); return; } base++; } else base = rel;
     char table[80]; snprintf(table, sizeof table, "%.*s", (int)(strlen(base) - 4), base);
     size_t tn; uint8_t *tsv = read_whole(full, 0x400000, &tn); if (!tsv) { problem(m, "Cannot be read: tables/", rel); return; }
+    if (!_stricmp(table, "boss_moves") || !_stricmp(table, "enemy_moves")) { if (only >= 0) problem(m, "This table is the same for all languages, it belongs directly into tables/: tables/", rel); else add_moves(m, rel, tolower((unsigned char)table[0]) == 'b', (char *)tsv); free(tsv); return; }
     int ids[NLANG]; Blob o[NLANG];                                         /* the ROM's own files: what a cell is compared with */
     for (int i = 0; i < NLANG; i++) { char p[64]; snprintf(p, sizeof p, "btl/bdat/%s/bdat.bin", langs[i]); ids[i] = fs_lookup(p); o[i].n = 0; o[i].d = ids[i] < 0 ? NULL : rom_file((uint32_t)ids[i], &o[i].n); }
     for (int i = 0; i < NLANG; i++) {
@@ -386,6 +412,38 @@ static void add_script(const char *full, const char *rel, void *ud) {
     free(path); free(t);
 }
 
+/* sprites/<any name>.txt: "[btl/ene/ene010_01.chr]" changes that sprite, "[btl/ene/ene010_09.chr = btl/ene/ene010_01.chr]" makes a new one that
+   starts as a copy; below it the changes (modsprite.c) */
+static void sprite_part(ModInfo *m, const char *rel, char *head, const char *text, int line) {
+    char err[170], e2[300]; for (char *q = head; *q; q++) if (*q == '\\') *q = '/';
+    char *eq = strchr(head, '='), *to = trim(head), *from = to; if (eq) { *eq = 0; to = trim(head); from = trim(eq + 1); }
+    size_t n, nn, l = strlen(to); int id = fs_lookup(from), nw = -1, parts; for (int i = 0; i < nnewf; i++) if (!_stricmp(newf[i].path, from)) nw = i;
+    if (id < 0 && nw < 0) { snprintf(e2, sizeof e2, "sprites/%.80s: line %d: the game has no file %.100s", rel, line - 1, from); problem(m, "", e2); return; }
+    if (l < 5 || _stricmp(to + l - 4, ".chr") || !good_name(to) || (eq && fs_lookup(to) >= 0)) { snprintf(e2, sizeof e2, "sprites/%.80s: line %d: %.100s %s", rel, line - 1, to, eq && fs_lookup(to) >= 0 ? "is a file of the game: a copy needs a name of its own" : "is not a name for a sprite (.chr)"); problem(m, "", e2); return; }
+    uint8_t *tmp = NULL; const uint8_t *cur = id >= 0 ? file_now((uint32_t)id, &n, &tmp) : (n = newf[nw].r.size, newf[nw].r.data);
+    snprintf(err, sizeof err, "cannot be read"); uint8_t *neu = cur ? sp_apply(cur, n, text, line, &nn, &parts, err, sizeof err) : NULL; free(tmp);
+    if (!neu) { snprintf(e2, sizeof e2, "sprites/%.80s: %s (%.60s)", rel, err, to); problem(m, "", e2); return; }
+    if (err[0]) { snprintf(e2, sizeof e2, "sprites/%.80s: %s (%.60s)", rel, err, to); problem(m, "", e2); }
+    if (!eq && id >= 0) { if (replace_file((uint32_t)id, neu, nn, cur_mod)) m->ncells += parts; } else if (new_file(to, neu, nn)) m->ncells += parts + (eq != NULL);
+}
+static void add_sprite(const char *full, const char *rel, void *ud) {
+    (void)ud; ModInfo *m = &g_mods[cur_mod]; size_t l = strlen(rel); if (l < 5 || _stricmp(rel + l - 4, ".txt")) return;
+    m->nedits++; if (!cur_load) return;
+    size_t tn; char *t = (char *)read_whole(full, 0x400000, &tn), e2[200]; if (!t) { problem(m, "Cannot be read: sprites/", rel); return; }
+    char head[300] = "", *part = NULL; int line = 1, first = 0;
+    for (char *p = t + (tn >= 3 && !memcmp(t, "\xEF\xBB\xBF", 3) ? 3 : 0); ; line++) {
+        if (part && (*p == '[' || !*p)) { char keep = *p; *p = 0; sprite_part(m, rel, head, part, first); *p = keep; part = NULL; }
+        if (!*p) break;
+        char *e = p + strcspn(p, "\n"), *w = p + strspn(p, " \t\r");
+        if (*p == '[') {
+            char *z = memchr(p, ']', (size_t)(e - p)); if (!z || z - p > 280) { snprintf(e2, sizeof e2, "sprites/%.80s: line %d: [path of a sprite] expected", rel, line); problem(m, "", e2); break; }
+            snprintf(head, sizeof head, "%.*s", (int)(z - p - 1), p + 1); part = *e ? e + 1 : e; first = line + 1;
+        } else if (!part && *w && *w != '\n' && *w != '#') { snprintf(e2, sizeof e2, "sprites/%.80s: line %d: a [path of a sprite] must come first", rel, line); problem(m, "", e2); break; }
+        p = *e ? e + 1 : e;
+    }
+    free(t);
+}
+
 /* ---- both tables again, with the new files. The ids of the ROM's files stay; a folder that gets files has all its ids in one row again at the
    end of the FAT (the format wants the files of a folder one after the other), with copies of the entries of its old files. ---- */
 typedef struct { char *path; uint8_t *names; uint32_t n; uint32_t first, count, parent; int grown; } Dir;      /* path "" or "btl/ene"; names: the folder's part of the FNT without its 0 */
@@ -452,11 +510,12 @@ int rt_mods_apply(FILE *rom) {
     for (int pass = 0; pass < 2; pass++) for (int i = 0; i < g_nmods; i++) {      /* all files first, then the changes to tables and texts on top of them */
         ModInfo *m = &g_mods[i]; char d[1000]; cur_mod = i; cur_load = m->enabled && m->ok;
         if (!pass) { m->nfiles = m->nnew = m->lost = m->nedits = m->ncells = 0; snprintf(d, sizeof d, "%s/%s/data", mods_dir, m->folder); walk(d, "", 0, 1, add_file, NULL); continue; }
+        snprintf(d, sizeof d, "%s/%s/sprites", mods_dir, m->folder); walk(d, "", 0, 1, add_sprite, NULL);
         snprintf(d, sizeof d, "%s/%s/tables", mods_dir, m->folder); walk(d, "", 0, 1, add_table, NULL);
         snprintf(d, sizeof d, "%s/%s/texts", mods_dir, m->folder); walk(d, "", 0, 1, add_texts, NULL);
         snprintf(d, sizeof d, "%s/%s/scripts", mods_dir, m->folder); walk(d, "", 0, 1, add_script, NULL);
         int any = m->nfiles + m->nnew + m->nedits;
-        m->loaded = cur_load && any > 0; if (m->ok && !any) problem(m, "It has no files in data, tables, texts or scripts.", "");
+        m->loaded = cur_load && any > 0; if (m->ok && !any) problem(m, "It has no files in data, sprites, tables, texts or scripts.", "");
         if (m->loaded) active++;
     }
     if (nnewf && !build_tables()) {
@@ -468,7 +527,7 @@ int rt_mods_apply(FILE *rom) {
     if (sorted) { for (int i = 0; i < nrepl; i++) sorted[nsorted++] = repl[i]; for (int i = 0; i < nnewf; i++) sorted[nsorted++] = newf[i].r; qsort(sorted, nsorted, sizeof *sorted, by_addr); }
     for (int i = 0; i < g_nmods; i++) {
         ModInfo *m = &g_mods[i];
-        fprintf(stderr, "mods: %s \"%s\" %s: %d files replaced, %d new, %d tables / texts / scripts (%d changes)%s%s\n", m->folder, m->name, m->loaded ? "loaded" : !m->enabled ? "off" : "not loaded",
+        fprintf(stderr, "mods: %s \"%s\" %s: %d files replaced, %d new, %d tables / texts / scripts / sprites (%d changes)%s%s\n", m->folder, m->name, m->loaded ? "loaded" : !m->enabled ? "off" : "not loaded",
                 m->nfiles, m->nnew, m->nedits, m->ncells, m->problem[0] ? " - " : "", m->problem);
     }
     return nsorted;
