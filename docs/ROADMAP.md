@@ -98,6 +98,7 @@
 Done: everything in [MODS.md](MODS.md): whole and new files, tables, texts, scripts, pictures, sprites with their frames, faces. Open: **new playable characters** (the program knows its six fighters by number: hooks in the recompiled code), a tool for the sounds, new frames in the editor. Mods never write into the save file directly; content a mod adds must leave a save loadable without the mod.
 
 ## Not verified yet
+- The mod editor on Linux and in other browsers than Chrome. On Linux an update from 0.8.0 inside the game does not bring the editor yet (the old update script runs): run `Install.sh` once.
 - Faster drawing on Linux (the helper threads there are new) and on a real handheld.
 - Panels: gamepad and mouse by hand; restoring a backup from the list (the import behind it is tested, the restart was not clicked); the refused-save message in the window (the refusal itself is tested headless); `ui.c` on Linux.
 - HD text in battles: the message bar ("Attaque de Roi brigand améliorée.") is redrawn at HD and checked by image over 70 frames with the window's per-frame bookkeeping (`DBZ_RENDERFROM`); the stray DS pixels next to the blue name are fixed (2026-12-09). The damage numbers, the "TOTAL" count and all picture digits (HP / KI / LV, result screen) stay original on purpose; the 'missed' tag and the word "TOTAL" are still pictures. Also not verified: on Linux (font search paths), and its look compared with a reference (font size / baseline are tuned by eye); the Windows font files are not shipped.
