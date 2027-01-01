@@ -35,7 +35,7 @@ pre{margin:0;font:12.5px/1.5 Consolas,"DejaVu Sans Mono",monospace;white-space:p
 <nav id="nav"></nav><main id="main"></main><div id="say" role="status"></div>
 <script>
 "use strict";
-const KEY=new URLSearchParams(location.search).get("key"),$=(s,r=document)=>r.querySelector(s);
+let KEY=sessionStorage.ed_key;const $=(s,r=document)=>r.querySelector(s);
 const el=(t,a={},...k)=>{const e=document.createElement(t);for(const[n,v]of Object.entries(a))if(v===undefined||v===false||v===null);else if(n.startsWith("on"))e.addEventListener(n.slice(2),v);else if(n==="style")e.style.cssText=v;else if(n in e&&n!=="list")e[n]=v;else e.setAttribute(n,v===true?"":v);for(const c of k.flat())if(c!==null&&c!==undefined&&c!==false)e.append(c);return e};
 for(const f of ["replaceChildren","append"]){const o=Element.prototype[f];Element.prototype[f]=function(...k){return o.apply(this,k.filter(x=>x!==false&&x!==null&&x!==undefined))}}      // (a part that is not there is false)
 let I={mods:[],langs:[]},M=sessionStorage.ed_mod||"",L=sessionStorage.ed_lang||"",F=null,page="start",dirty=null,sayT;
@@ -201,5 +201,6 @@ async function scripts(m){const all=await api("script"),own=el("textarea",{class
  const draw=()=>{const t=q.value.toLowerCase();game.replaceChildren(...fn.filter(f=>f.toLowerCase().includes(t)).map(f=>{const n=f.match(/^replace (\S+):/)?.[1];return el("details",{open:!!t&&fn.length<400,style:"margin-bottom:4px"},el("summary",{},n||"Variables"),n&&el("div",{className:"row",style:"margin:6px 0"},el("button",{onclick:()=>put(f)},"Change this function"),el("button",{onclick:()=>put(`before ${n}:\n    \n`)},"Do something before it")),el("pre",{},f))}))};const put=t=>{const head=`[script/${/"[^"]*(<[pnk]>| )[^"]*"/i.test(t)?L:"*"}/${cur}.sb]`,last=own.value.split("\n").filter(l=>l[0]==="[").pop();own.value=own.value.trimEnd()+(last===head?"":(own.value.trim()?"\n\n":"")+head)+"\n\n"+t.trimEnd()+"\n";own.scrollTop=1e9;own.oninput();own.focus()};q.oninput=draw;
  const list=picker(()=>all,{label:x=>x,groups:[["cf0","Maps"],["cf1","Story scenes"],["bat","Fights"],["","All scripts"]],own:i=>F.own.some(o=>o[0]==="scripts/editor-"+i.replaceAll("/","-")+".txt"),onpick:async s=>{cur=s;const r=await api("script",{script:s});fn=r.game.replace(/^#.*\n\[.*\]\n/,"").split(/\n(?=replace )/);own.disabled=false;own.value=r.own;q.value="";draw()}});
  m.replaceChildren(el("div",{className:"split two"},list.node,el("div",{className:"mid"},el("div",{className:"bar"},el("b",{},"The game's script"),q),game,el("div",{className:"bar"},el("b",{},"Your changes"),saveBtn(),el("span",{className:"dim small"},"The language is explained in docs/MODS.md, Scripts. A function with texts is for the chosen language only.")),own)))}
-info().then(()=>go("start"));
+(async()=>{const once=new URLSearchParams(location.search).get("key");if(once){const r=await fetch("/api/start",{method:"POST",headers:{"X-Key":once},body:""});if(r.ok)sessionStorage.ed_key=KEY=await r.json();history.replaceState(null,"","/")}
+if(!KEY){$("#main").append(el("div",{className:"page"},"This address works once. Please start the editor again from the game (Game > Mod editor) or with: dbzpack edit"));return}await info();await go("start")})();
 </script></body></html>

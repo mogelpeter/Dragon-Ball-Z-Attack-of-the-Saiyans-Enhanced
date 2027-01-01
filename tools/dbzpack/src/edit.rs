@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use std::{env, fs, process::Command, thread};
 
@@ -15,7 +15,7 @@ const NOTE: &str = "# Written by the mod editor. It reads this file again, so yo
 const PEOPLE_MAX: usize = 6;                                   // a map has places for 32 figures; the game's own maps use the first 26
 type Res<T> = Result<T, String>;
 
-struct Ed { data: PathBuf, mods: PathBuf, game: PathBuf, arm9: Option<Vec<u8>>, key: String, port: u16, end: Mutex<Instant>, write: Mutex<()> }
+struct Ed { data: PathBuf, mods: PathBuf, game: PathBuf, arm9: Option<Vec<u8>>, key: String, once: Mutex<Option<String>>, port: u16, end: Mutex<Instant>, write: Mutex<()> }
 
 // ---- small helpers
 fn js(s: &str) -> String {
@@ -32,14 +32,22 @@ fn base64(d: &[u8]) -> String {
 }
 fn hex(c: [u8; 3]) -> String { format!("{:02X}{:02X}{:02X}", c[0], c[1], c[2]) }
 fn unhex(s: &str) -> Res<[u8; 3]> { let n = u32::from_str_radix(s, 16).ok().filter(|_| s.len() == 6).ok_or(format!("{s} is not a colour"))?; Ok([(n >> 16) as u8, (n >> 8) as u8, n as u8]) }
-fn read(p: &Path) -> Res<Vec<u8>> { fs::read(p).map_err(|e| format!("{}: {e}", p.display())) }
-fn read_opt(p: &Path) -> Res<Option<String>> { if p.is_file() { String::from_utf8(read(p)?).map(Some).map_err(|_| format!("{} is not UTF-8 text", p.display())) } else { Ok(None) } }
+static MODS: OnceLock<PathBuf> = OnceLock::new();
+/// A mod can come from anybody: a link inside it must not lead the editor to a file somewhere else. (The mod's folder itself may be a link, the player made that.)
+fn no_link(p: &Path) -> Res<()> {
+    let Some(rel) = MODS.get().and_then(|m| p.strip_prefix(m).ok()) else { return Ok(()) }; let mut at = MODS.get().unwrap().clone();
+    for (i, c) in rel.components().enumerate() { at.push(c); if i > 0 && fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) { return Err(format!("{} is a link to another place: the editor does not follow it", at.display())); } }
+    Ok(())
+}
+fn read(p: &Path) -> Res<Vec<u8>> { no_link(p)?; fs::read(p).map_err(|e| format!("{}: {e}", p.display())) }
+fn read_opt(p: &Path) -> Res<Option<String>> { no_link(p)?; if p.is_file() { String::from_utf8(read(p)?).map(Some).map_err(|_| format!("{} is not UTF-8 text", p.display())) } else { Ok(None) } }
 /// first beside the old file, then in its place: a full disk never leaves half a file
 fn save(p: &Path, d: &[u8]) -> Res<()> {
     let err = |e: std::io::Error| format!("{}: {e}", p.display());
-    fs::create_dir_all(p.parent().unwrap()).map_err(err)?; let t = p.with_extension("new~"); fs::write(&t, d).map_err(err)?; fs::rename(&t, p).map_err(err)
+    no_link(p)?; fs::create_dir_all(p.parent().unwrap()).map_err(err)?; let t = p.with_extension("new~"); if fs::symlink_metadata(&t).is_ok() { fs::remove_file(&t).map_err(err)?; }
+    fs::OpenOptions::new().write(true).create_new(true).open(&t).and_then(|mut f| f.write_all(d)).map_err(err)?; fs::rename(&t, p).map_err(err)
 }
-fn gone(p: &Path) -> Res<()> { if p.exists() { fs::remove_file(p).map_err(|e| format!("{}: {e}", p.display())) } else { Ok(()) } }
+fn gone(p: &Path) -> Res<()> { no_link(p)?; if p.exists() { fs::remove_file(p).map_err(|e| format!("{}: {e}", p.display())) } else { Ok(()) } }
 /// a path of the game: plain names between slashes, nothing that leaves the folder
 fn good(p: &str) -> Res<&str> {
     let ok = !p.is_empty() && p.len() < 200 && p.split('/').all(|n| !n.is_empty() && n.len() < 100 && !n.starts_with('.') && !n.ends_with(['.', ' ']) && n.chars().all(|c| c.is_ascii_alphanumeric() || "_-. ~#()".contains(c)));
@@ -370,8 +378,13 @@ fn serve(ed: &Ed, s: &mut TcpStream) -> std::io::Result<()> {
     // other pages in the browser must not be able to use this: the address must be ours, and every question needs the key only our page knows
     let host = h.get("host").map_or("", |s| s.as_str()); if host != format!("127.0.0.1:{}", ed.port) && host != format!("localhost:{}", ed.port) { return send(s, "403 Forbidden", "text/plain", b"no"); }
     let (path, q) = first[1].split_once('?').unwrap_or((first[1], "")); let q: BTreeMap<String, String> = q.split('&').filter_map(|p| p.split_once('=')).map(|(a, b)| (a.to_string(), unpercent(b))).collect();
-    if path == "/" { return if q.get("key") == Some(&ed.key) { send(s, "200 OK", "text/html", PAGE.as_bytes()) } else { send(s, "403 Forbidden", "text/plain", b"Please start the editor from the game (Game > Mod editor) or with: dbzpack edit") }; }
+    if path == "/" { return send(s, "200 OK", "text/html", PAGE.as_bytes()); }          // (the page alone holds nothing and can do nothing)
     let Some(api) = path.strip_prefix("/api/") else { return send(s, "404 Not Found", "text/plain", b"") };
+    // the address, which other programs may see, holds a word that works once: the page gets the real key for it
+    if api == "start" && first[0] == "POST" {
+        let mut once = ed.once.lock().unwrap_or_else(|e| e.into_inner()); if once.is_none() || h.get("x-key") != once.as_ref() { return send(s, "403 Forbidden", "text/plain", b"no"); }
+        *once = None; return send(s, "200 OK", "application/json", js(&ed.key).as_bytes());
+    }
     if h.get("x-key") != Some(&ed.key) { return send(s, "403 Forbidden", "text/plain", b"no"); }
     *ed.end.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now() + Duration::from_secs(if api == "bye" { 60 } else { 12 * 3600 });      // a minute after the page was closed (a reload comes back at once)
     match ed.answer(first[0] == "POST", api, &Req { q, body }) { Ok(t) => send(s, "200 OK", "application/json", t.as_bytes()), Err(e) => send(s, "400 Bad Request", "text/plain", e.as_bytes()) }
@@ -391,9 +404,9 @@ pub fn run(folder: Option<PathBuf>, browser: bool) -> Res<()> {
         .ok_or("the game's files were not found: start the editor in the folder of the installed game (where dbz.exe is), or name that folder: dbzpack edit <game folder>")?;
     let mods = game.join("mods"); fs::create_dir_all(&mods).map_err(|e| format!("{}: {e}", mods.display()))?;
     let l = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("cannot open a port on this PC: {e}"))?; let port = l.local_addr().map_err(|e| e.to_string())?.port();
-    let key: String = (0..2).map(|_| { use std::hash::{BuildHasher, Hasher}; format!("{:016x}", std::collections::hash_map::RandomState::new().build_hasher().finish()) }).collect();      // (random: the system seeds it)
-    let ed = Arc::new(Ed { arm9: find_arm9(None, &data), data, mods, game, key, port, end: Mutex::new(Instant::now() + Duration::from_secs(600)), write: Mutex::new(()) });
-    let url = format!("http://127.0.0.1:{port}/?key={}", ed.key); println!("The mod editor is open in your browser: {url}\nIt ends by itself a minute after the page was closed."); if browser { open(&url); }
+    let _ = MODS.set(mods.clone()); let word = || -> String { (0..2).map(|_| { use std::hash::{BuildHasher, Hasher}; format!("{:016x}", std::collections::hash_map::RandomState::new().build_hasher().finish()) }).collect() }; let (key, once) = (word(), word());      // (random: the system seeds it)
+    let ed = Arc::new(Ed { arm9: find_arm9(None, &data), data, mods, game, key, once: Mutex::new(Some(once.clone())), port, end: Mutex::new(Instant::now() + Duration::from_secs(600)), write: Mutex::new(()) });
+    let url = format!("http://127.0.0.1:{port}/?key={once}"); println!("The mod editor is open in your browser: {url}\nIt ends by itself a minute after the page was closed."); if browser { open(&url); }
     let e = ed.clone(); thread::spawn(move || loop { thread::sleep(Duration::from_secs(20)); if Instant::now() > *e.end.lock().unwrap_or_else(|e| e.into_inner()) { let _one = e.write.lock(); std::process::exit(0); } });
     for s in l.incoming().flatten() { let ed = ed.clone(); let mut s = s; thread::spawn(move || { let _ = serve(&ed, &mut s); }); }
     Ok(())
