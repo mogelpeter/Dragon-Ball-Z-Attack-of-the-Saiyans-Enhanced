@@ -255,6 +255,8 @@ static const BuiltinFile builtin_mods[] = {
       "[Super Saiyan]\n"
       "like = 6\n"
       "needs = skill 6 level 5\n"
+      "# or when the story of another mod has brought him there (flag 2711: after Frieza)\n"
+      "or = flag 2711\n"
       "palette = 2\n"
       "aura = FFC400\n"
       "# The next form: in the same place of the list while he is in the first, with the second level of line 7. Texts: lines of btl_mes_BLAST.\n"
@@ -462,7 +464,13 @@ static const BuiltinFile builtin_mods[] = {
     { "super-saiyan", "tables/btl_mes_BLAST.tsv",
       "row\ttext\n"
       "145\tSuper Saiyan\n"
-      "146\tThe legendary transformation: raises all of Goku's powers far beyond Kaio-ken.\n"
+      "146\tThe legendary transformation: raises all powers far beyond Kaio-ken.\n"
       "147\tSuper Saiyan 2\n"
-      "148\tBeyond a Super Saiyan: raises all of Goku's powers even further.\n" },
+      "148\tBeyond a Super Saiyan: raises all powers even further.\n" },
+#include "builtin_androids.h"
+};
+/* Files as an earlier version gave them (FNV-1a of the text): a player who has not changed one gets the new one. */
+static const struct { const char *folder, *path; uint32_t hash; } builtin_old[] = {
+    { "super-saiyan", "forms/super-saiyan.txt", 0x9146CABB },      /* 0.9.0 */
+    { "super-saiyan", "tables/btl_mes_BLAST.tsv", 0x1601D019 },      /* 0.9.0 */
 };

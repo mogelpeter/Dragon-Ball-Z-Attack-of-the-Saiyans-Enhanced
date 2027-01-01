@@ -122,11 +122,13 @@ static void read_ini(ModInfo *m, const char *path, const char *game_code, const 
         char *t = trim(line); if (!*t || *t == '#' || *t == ';' || *t == '[') continue;
         char *eq = strchr(t, '='); if (!eq) continue;
         *eq = 0; char *k = trim(t), *v = trim(eq + 1);
+        if (!_stricmp(k, "with") || !_stricmp(k, "game") || !_stricmp(k, "needs")) for (char *c = v; *c; c++) if (*c == '#' && (c == v || c[-1] == ' ' || c[-1] == '\t')) { *c = 0; v = trim(v); break; }      /* a remark behind it */
         if (!_stricmp(k, "name")) snprintf(m->name, sizeof m->name, "%s", v);
         else if (!_stricmp(k, "version")) snprintf(m->version, sizeof m->version, "%s", v);
         else if (!_stricmp(k, "author")) snprintf(m->author, sizeof m->author, "%s", v);
         else if (!_stricmp(k, "game")) snprintf(m->game, sizeof m->game, "%s", v);
         else if (!_stricmp(k, "needs")) snprintf(m->needs, sizeof m->needs, "%s", v);
+        else if (!_stricmp(k, "with")) snprintf(m->with, sizeof m->with, "%s", v);
         else if (!_stricmp(k, "priority")) m->priority = atoi(v);
         else if (!_stricmp(k, "description")) { size_t n = strlen(m->desc); snprintf(m->desc + n, sizeof m->desc - n, "%s%s", n ? " " : "", v); }
     }
@@ -261,6 +263,7 @@ static size_t rom_size(int id) { size_t n = 0; if (id >= 0) free(rom_file((uint3
 static int is_script(const char *path) { size_t l = strlen(path); return l > 10 && !_strnicmp(path, "script/", 7) && !_stricmp(path + l - 3, ".sb"); }
 static int new_file(const char *rel, uint8_t *data, size_t sz) {           /* a file the game does not have; takes data */
     for (int i = 0; i < nnewf; i++) if (!_stricmp(newf[i].path, rel)) { if (newf[i].r.owner != cur_mod) g_mods[newf[i].r.owner].lost++; place(&newf[i].r, data, sz, cur_mod); return 1; }
+    clothes_added(rel);
     NewFile *nf = realloc(newf, (nnewf + 1) * sizeof *newf); if (nf) newf = nf;
     char *pc = malloc(strlen(rel) + 1); if (!nf || !pc) { free(data); free(pc); return 0; }
     strcpy(pc, rel); memset(&newf[nnewf], 0, sizeof *newf); newf[nnewf].path = pc; place(&newf[nnewf++].r, data, sz, cur_mod); return 1;
@@ -362,7 +365,7 @@ static void add_texts(const char *full, const char *rel, void *ud) {
 }
 
 /* scripts/<any name>.txt: "[script/EN/cf0/kam/kam01_00.sb]" (* and ? stand for any letters; several such lines belong together), then what
-   changes in these scripts (modscript.c). A path the game does not have is a new script. */
+   changes in these scripts (modscript.c). A path the game does not have is a new script, with * for the language one for each. */
 static int fits(const char *p, const char *t) {
     for (; *p; p++, t++) { if (*p == '*') { while (*p == '*') p++; if (!*p) return 1; for (; *t; t++) if (fits(p, t)) return 1; return 0; } if (!*t || (*p != '?' && tolower((unsigned char)*p) != tolower((unsigned char)*t))) return 0; }
     return !*t;
@@ -372,6 +375,18 @@ static void script_part(ModInfo *m, const char *rel, char (*path)[260], int npat
     int done = 0, parts, matched = 0; char err[170], miss[170] = "", e2[300];
     for (int q = 0; q < npath; q++) {
         int wild = strpbrk(path[q], "*?") != NULL, any = 0;
+        /* script/<any language>/... with a main of its own and no such script in the game: a new one for every language that has none yet (the others stay) */
+        const char *own = text; while (own && strncmp(own, "function main", 13)) own = (own = strchr(own, '\n')) ? own + 1 : NULL;
+        int every = own && !strncmp(path[q], "script/*/", 9) && !strpbrk(path[q] + 9, "*?") && is_script(path[q]), made = 0; char home[64], (*one)[260];
+        for (uint32_t k = 0; every && k < nby_name; k++) if (fits(path[q], fpath[by_name[k]])) every = 0;
+        if (every && !(one = malloc(sizeof *one))) return;
+        for (int l = 0; every && l < NLANG; l++) {
+            snprintf(home, sizeof home, "script/%s/cf0/kam/kam01_00.sb", langs[l]); snprintf(*one, sizeof *one, "script/%s/%s", langs[l], path[q] + 9);
+            int skip = fs_lookup(home) < 0; for (int k = 0; k < nnewf && !skip; k++) skip = !_stricmp(newf[k].path, *one);
+            if (!skip) { int had = nnewf; script_part(m, rel, one, 1, text, line); if (nnewf == had) { free(one); return; } made = 1; }      /* (what is wrong is said already) */
+        }
+        if (every) free(one);
+        if (made) { done++; matched = 1; continue; }
         for (uint32_t k = 0; k < nby_name + (uint32_t)nnewf; k++) {
             int nw = (int)k - (int)nby_name, id = nw < 0 ? (int)by_name[k] : -1; const char *f = nw < 0 ? fpath[id] : newf[nw].path; if (!is_script(f) || !fits(path[q], f)) continue;
             int twice = 0; for (int o = 0; o < q && !twice; o++) twice = fits(path[o], f); any = 1; if (twice) continue; matched = 1;
@@ -460,9 +475,10 @@ static void add_auras(void) {                                              /* af
     static const char *const name[3] = { "ef/esp/pe001.esp", "ef/esp/pe001.evd", "ef/esp/pe000.esp" }; const uint8_t *d[3]; uint8_t *tmp[3] = { 0 }, *o[2] = { 0 }; size_t n[3], no[2]; int ok = 1, id[3];
     if (form_mod < 0 || !forms_want_auras()) return;
     for (int i = 0; i < 3 && ok; i++) ok = (id[i] = fs_lookup(name[i])) >= 0 && (d[i] = file_now((uint32_t)id[i], &n[i], &tmp[i]));
-    ok = ok && forms_auras(d[0], n[0], d[1], n[1], d[2], n[2], &o[0], &no[0], &o[1], &no[1]);
+    int made = ok ? forms_auras(d[0], n[0], d[1], n[1], d[2], n[2], &o[0], &no[0], &o[1], &no[1]) : 0; ok = made != 0;
     for (int i = 0; i < 3; i++) free(tmp[i]);
     if (ok) for (int i = 0; i < 2; i++) ok &= replace_file((uint32_t)id[i], o[i], no[i], form_mod);
+    if (ok && made == 2) problem(&g_mods[form_mod], "Too many auras in different colours: some forms keep the red flames.", "");
     if (!ok) problem(&g_mods[form_mod], "The aura of its form could not be made from the game's effects.", "");
 }
 

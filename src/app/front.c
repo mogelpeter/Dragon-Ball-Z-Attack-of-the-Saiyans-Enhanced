@@ -523,18 +523,29 @@ static void bk_draw(void) {
 /* ---- Mods: the list of folders in <game>/mods; turning one on or off takes effect at the next start (the game reads its files once) ---- */
 static void md_toggle(int i) {
     ModInfo *m = &g_mods[i]; m->enabled = !m->enabled; md_changed = 1;
+    if (m->enabled && m->with[0]) for (int k = 0; k < g_nmods; k++) if (!_stricmp(g_mods[k].folder, m->with)) g_mods[k].enabled = 1;
     char out[sizeof g_set.mods_off] = ""; size_t n = 0;
     for (int k = 0; k < g_nmods; k++) if (!g_mods[k].enabled && n + strlen(g_mods[k].folder) + 2 < sizeof out) n += (size_t)snprintf(out + n, sizeof out - n, "%s%s", n ? ";" : "", g_mods[k].folder);
     snprintf(g_set.mods_off, sizeof g_set.mods_off, "%s", out); settings_save();
+}
+static void md_builtin_refresh(const char *folder, const char *dir) {
+    for (size_t o = 0; o < sizeof builtin_old / sizeof *builtin_old; o++) for (size_t j = 0; j < sizeof builtin_mods / sizeof *builtin_mods; j++) {
+        if (strcmp(builtin_old[o].folder, folder) || strcmp(builtin_mods[j].folder, folder) || strcmp(builtin_mods[j].path, builtin_old[o].path)) continue;
+        char f[1000]; snprintf(f, sizeof f, "%s/%s", dir, builtin_mods[j].path); size_t n = 0; uint8_t *t = SDL_LoadFile(f, &n); uint32_t h = 0x811C9DC5u;
+        for (size_t i = 0; t && i < n; i++) h = (h ^ t[i]) * 0x01000193u;
+        if (t && h == builtin_old[o].hash) SDL_SaveFile(f, builtin_mods[j].text, strlen(builtin_mods[j].text));
+        SDL_free(t);
+    }
 }
 /* The mods that come with the game are put into the mods folder once, turned off; one the player deletes stays away. */
 static void md_builtin(void) {
     const int n = (int)(sizeof builtin_mods / sizeof *builtin_mods);
     for (int i = 0, k; i < n; i = k) {
         const char *folder = builtin_mods[i].folder; for (k = i; k < n && !strcmp(builtin_mods[k].folder, folder); k++) {}
-        char had[440], me[80], d[900]; snprintf(had, sizeof had, ";%s;", g_set.mods_given); snprintf(me, sizeof me, ";%s;", folder); if (strstr(had, me)) continue;
+        char had[440], me[80], d[900]; snprintf(had, sizeof had, ";%s;", g_set.mods_given); snprintf(me, sizeof me, ";%s;", folder); snprintf(d, sizeof d, "%s/%s", md_dir, folder);
+        if (strstr(had, me)) { md_builtin_refresh(folder, d); continue; }
         size_t g = strlen(g_set.mods_given), o = strlen(g_set.mods_off); if (g + strlen(folder) + 2 > sizeof g_set.mods_given || o + strlen(folder) + 2 > sizeof g_set.mods_off) continue;
-        snprintf(d, sizeof d, "%s/%s", md_dir, folder); int off = 0;
+        int off = 0;
         if (SDL_GetPathInfo(d, NULL)) {                                  /* there already: ours when the settings were lost (then off again), else the player's own */
             char f[1000]; snprintf(f, sizeof f, "%s/mod.ini", d); size_t n1 = 0; char *t = SDL_LoadFile(f, &n1); off = t && n1 == strlen(builtin_mods[i].text) && !memcmp(t, builtin_mods[i].text, n1); SDL_free(t);
         } else {

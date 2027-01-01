@@ -15,6 +15,15 @@ uint32_t rt_hook_weaken_sound(Cpu *c);      /* r5 the number to play, the right 
 uint32_t rt_hook_piece_drawn(Cpu *c);       /* r11 animation, r3 tile of one of its pieces (long form) */
 uint32_t rt_hook_skill_works(Cpu *c);       /* r11 fighter, [sp + 8] skill from 0: a skill does what its table line says */
 uint32_t rt_hook_specials_listed(Cpu *c);   /* the list of skills in a fight; r4 fighter, [sp + 0x7C] its skills, [sp + 0x10] the last one + 1 */
-uint32_t rt_hook_special_chosen(Cpu *c);    /* r4 fighter (Goku), r0 the special attack just chosen, from 0 */
+uint32_t rt_hook_special_whose(Cpu *c);     /* r4 fighter, r0 his character: only Goku (1) can have an attack that is refused */
+uint32_t rt_hook_figure_clothes(Cpu *c);    /* in a fight: r8 character from 0, r4 clothes, r3 number of the picture */
+uint32_t rt_hook_player_clothes(Cpu *c);    /* on the map: r4 character from 0, r1 clothes - 1, r5 number of the picture */
+uint32_t rt_hook_clothes_drawn(Cpu *c);     /* in the menu: r10 character from 0, r4 clothes */
+uint32_t rt_hook_clothes_face(Cpu *c);      /* the small faces: r10 character from 0, r1 clothes - 1 */
+uint32_t rt_hook_clothes_picture(Cpu *c);   /* the big picture in the status menu: r4 character from 1, r3 clothes */
+uint32_t rt_hook_member_asked(Cpu *c);      /* Pty.CheckBtlMember2 of the scripts: r0 character; gives the answer in r0 */
+uint32_t rt_hook_skill_help_whose(Cpu *c);  /* just before skill_help: r3 character */
+uint32_t rt_hook_special_chosen(Cpu *c);    /* r4 fighter, r0 the special attack just chosen, from 0 */
 /* Places in the game's program, for hooks that let the game run one of its functions: put them into r[14] or return them. */
-extern const uint32_t rt_at_effect_starts, rt_at_effect_delete, rt_at_piece_next;      /* effect_delete: r0 effect, 0 is allowed; piece_next: leaves a piece out */
+extern const uint32_t rt_at_member_asked, rt_at_effect_starts, rt_at_effect_delete, rt_at_piece_next, rt_at_flag_asked;      /* effect_delete: r0 effect, 0 is allowed; piece_next: leaves a piece out; flag_asked: 28 bytes
+   behind it stands where the flags of the story are */

@@ -12,7 +12,7 @@
 
 typedef struct {
     char folder[96];            /* the folder name: the mod's id (settings.ini lists turned-off mods by it) */
-    char name[96], version[32], author[64], game[32], needs[16];
+    char name[96], version[32], author[64], game[32], needs[16], with[96];      /* with: a folder that is turned on together with it */
     char desc[400];
     int priority;               /* load order: lower first, a later mod wins a file both change; ties go by folder name */
     int enabled;                /* not in the turned-off list */

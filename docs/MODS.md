@@ -65,6 +65,7 @@ They are put into the mods folder once, turned off. They are also small examples
 | Generous bosses | Bosses give three times the zeni and AP and half as much EXP again | tables |
 | Majin Buu | A new boss: from level 20 on the turtle at Kame House asks whether you want to face him | a sprite, tables, a script |
 | Super Saiyan | Goku gets a second transformation next to Kaio-ken (his Kaio-ken must have level 5): stronger, three turns, 120 KI, golden hair and aura. With the Spirit Bomb at level 3 he can go on from there to Super Saiyan 2: stronger again, 150 KI, upright spikes, blue lightning | a form, sprites, tables, a script |
+| Androids and Cell | A new story in six chapters for after the game: outside Kame House waits Trunks, from the first two androids to the Cell Games. Goku is a Super Saiyan from its first chapter on, Gohan learns it in the fifth and goes beyond it in the last. Turns *Super Saiyan* on, too | sprites, forms, tables, new scripts |
 | Dream fights | The turtle offers fights for a strong party: Broly, two Saiyans at once, the Great Ape, Pilaf's gang, and a machine that is in the game's files but in no fight | a sprite, tables, a script |
 
 Losing one of the turtle's fights ends the game as any lost fight does, so save before. *Majin Buu* and *Dream fights* both speak through the turtle.
@@ -90,6 +91,7 @@ description = One line about what the mod changes. More description lines are jo
 game = BRPP, BRPE      # the release it is made for: BRPP / EU / Europe, BRPE / USA / US, or any (default)
 needs = 0.5.0          # the lowest version of this game it works with
 priority = 0           # load order, see below
+with = super-saiyan    # the folder of a mod this one needs: it is turned on together with it
 ```
 
 Only `name` is needed (it defaults to the folder name); a folder without `mod.ini` is listed but not loaded.
@@ -140,7 +142,8 @@ few changes works together with others.
 ## Scripts
 
 Everything that happens in the field and in special fights is a script (`script/<language>/.../*.sb`): who stands where, talks, doors, events, which
-fight starts. `dbzpack script` shows what they do, in the language a mod is written in:
+fight starts. A path the game does not have makes a new script (`[script/*/cf1/c90/c9001_00.sb]`: one for every language; `Cf.MapJump("c9001_00", 0, 0, 0, 0, 0)` goes there).
+A language that has this new script already keeps its own. It needs a `function main:` and brings all functions it uses; several such lines in a row share what stands below them. `dbzpack script` shows what they do, in the language a mod is written in:
 
 ```
 dbzpack script data/data/script/EN/cf0/kam/kam01_00.sb kame-house.txt
@@ -179,6 +182,9 @@ before main:
 - The names of the game's functions and how they are used are best looked up in what `dbzpack script` writes. A name the game does not have, or too few
   arguments, is refused with the line number.
 - A script of a map can have 32 KB, a script of a fight (`script/bat/`) 8 KB; the game has no more memory for them.
+- `System.SetFlag(n, 1)` and `System.GetFlag(n)` remember things in the save. The game leaves 2700 to 2999 (yes or no) and 3700 to 3800 (numbers up to 255) free; 2700 to 2726 and
+  3700 to 3706 belong to *Androids and Cell*.
+- `Pty.CheckBtlMember2(n)` gives the place of a fighter in the group (1 to 3 in front, 4 to 8 behind, 0 = not in it), so a script can put the group back with `Pty.SetPartyMember`.
 - A script mod can change the story's progress, and that is saved. Try it with a copy of your save.
 
 ## Sprites as text
@@ -202,6 +208,9 @@ put horn at -4 -12 mark 1
 | `colour 9 = RRGGBB` | colour 9 of palette 0; `colour 2:9 = ...` of palette 2 |
 | `palette 2 = 0` | one more palette, a copy of palette 0 (the number must be the next free one) |
 | `hair 4 5 = 3 2` | gives the hair a colour of its own: light and dark colour of the hair, the number it gets, the number that takes over what had it before. Colour 3 then looks like 5 in all palettes until you change it. Needs mark 1 above the head |
+| `recolour 3 4 = 9 10` | every pixel of these colours gets the other ones. Optional: `box x1 y1 x2 y2` (counted from `mark n`, without it from mark 1), `spots p`, `stripes h`, `solid` (only the inside of a patch), `animation n`, `frame n` or `n-m` |
+| `cut <light> <dark>` | takes hair of these two colours away, the outline of the head stays. Optional: `mark n`, `reach n` |
+| `animations = 0 4 5 ...` | the animations again in this order, also twice or left out |
 | `picture <name>` | a picture of your own, the rows below it: `1`-`9`, `A`-`F` = the sprite's colours, `.` = see-through, at most 64 x 64 |
 | `put <picture> at <x> <y>` | puts it into the frames. Optional: `mark n` (the place counts from this mark, frames without it are left out), `animation n`, `frame n` or `frame 3-9`, `palette n` (only seen while the sprite has this palette), `behind`. The last line that fits a frame counts |
 | `mark <n> at <x> <y> animation <n>` | sets a mark in all frames of the animation, or in one with `frame <n>` at the end |
@@ -211,8 +220,9 @@ place on the ground. An attack without these marks does nothing.
 
 ## Transformations
 
-`forms/<any name>.txt` gives Goku one more special attack that powers him up as Kaio-ken does: changed values for some turns, colours and an aura of
-his own, afterwards he is exhausted. Only Goku can have forms, and one file with them counts (the last one read).
+`forms/<any name>.txt` gives a fighter one more special attack that powers him up as Kaio-ken does: changed values for some turns, colours and an aura of
+his own, afterwards he is exhausted. `character = goku`, `gohan`, `pikkoro`, `kuririn`, `tenshin` or `yamcha` as the first line says whose forms these are (Goku without it).
+For each fighter one file counts (the last one read).
 
 ```
 [Super Saiyan]
@@ -237,15 +247,23 @@ The second form stands in the same place of the list while he is in the first, a
 |---|---|
 | `like` | first form only: the special attack (6 = Kaio-ken, 7 = Spirit Bomb) whose effects and sounds it uses |
 | `needs` | it is in the list of special attacks once this skill has this level; up to three such lines |
+| `needs = flag n` | instead of a skill: a flag of the story (1 to 3499) that a script has set |
+| `or = flag n` | this flag alone is enough, whatever `needs` says; up to three such lines |
+| `direct = 1` | he can go straight to this form, without the ones before it |
 | `palette` | the palette of his sprites (`btl/pc/bat_goku_02.chr` to `_05.chr`) while he is transformed; add it with `sprites/`. Every form has its own |
-| `aura` | the colour (RRGGBB) of the flames around him, made from the game's red ones. Without it he has none |
+| `aura` | the colour (RRGGBB) of the flames around him, made from the game's red ones. Without it he has none. All mods together have room for about 20 colours of flames and lightning; forms beyond that keep the red flames |
 | `sparks` | the colour of lightning around him, only together with `aura` |
 | `name`, `help` | from the second form on: the lines of `btl_mes_BLAST` with its name and explanation |
 
 Another hair style: draw it as a `picture` in `sprites/` and `put` it with `palette 3`, then only the form with this palette has it.
 
-The rest is made as for other mods: line 7 of `tables/skill_goku.tsv` (name, KI, `efftype` 7, values in per cent, turns) and the scene, a new script
-`script/bat/blast/goku/goku103.sb`. The mod *Super Saiyan* that comes with the game is a complete example. Without the mod a save goes on as usual.
+The rest is made as for other mods: line 7 of `tables/skill_goku.tsv` (`skill_gohan` ... for the others; name, KI, `efftype` 7, values in per cent, turns) and the scene, a new script
+`script/bat/blast/goku/goku103.sb`. The mod *Super Saiyan* that comes with the game is a complete example, *Androids and Cell* does it for Gohan. Without the mod a save goes on as usual.
+
+### New clothes
+
+Clothes from number 10 to 31 are new ones: add `btl/pc/bat_gohan10.chr` and `fld/chr/pc/gohan10.chr` (in `data/`, or as copies in `sprites/`), then a script dresses him with
+`Cf.PcCloth(1, 10)` (fighters from 0). The menus show him in usual clothes, and without the mod he wears them as well.
 
 ## Pictures: dbzpack
 

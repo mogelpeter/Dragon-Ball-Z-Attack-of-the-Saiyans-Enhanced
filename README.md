@@ -25,7 +25,7 @@ A static recompilation of *Dragon Ball Z: Attack of the Saiyans* (Europe `BRPP` 
 | **Sharper picture** | 3D at 2x, 4x or 8x resolution and **HD text**: dialogue, names and labels drawn with a real font. Or *Classic*: exactly the DS picture. |
 | **Your screen** | Stacked, side by side or widescreen with a small second screen in a corner, fullscreen, integer scaling. |
 | **Snapshots** | Save the whole game at any moment and go back to it. Your save file stays as it is. |
-| **Mods** | New bosses, harder or easier fights, a Super Saiyan transformation: several mods come with the game, and you can [make your own](docs/MODS.md). |
+| **Mods** | A new story with the androids and Cell, new bosses, harder or easier fights, a Super Saiyan transformation: several mods come with the game, and you can [make your own](docs/MODS.md). |
 | **Cheats** | 52 built-in codes in a list you can search, with a protection that never lets a broken save replace a good one. |
 | **Comfort** | Fast forward, faster messages, five save slots, gamepad and keys as you like, language switch while you play (Europe), screenshots. |
 | **One-click installer** | `Install.bat` asks for the ROM and a folder, gets the free build tools if they are missing and builds the game. Updates are offered in the game. |
@@ -95,12 +95,13 @@ Everything else is in the menu bar. *Game > Language* switches the European rele
 | Mod | What it does |
 |---|---|
 | **Super Saiyan** | Goku can become a Super Saiyan in a fight (golden hair and aura, +130 %), and from there a Super Saiyan 2 (upright hair, lightning, +180 %) |
+| **Androids and Cell** | A new story for after the game, in six chapters: talk to Trunks outside Kame House. Androids 17 to 20, all three forms of Cell, the Cell Games, and Gohan as a Super Saiyan 2 |
 | **Majin Buu**, **Dream fights** | New bosses: ask the turtle at Kame House |
 | **Hard mode**, **Story mode** | Stronger or weaker enemies and bosses |
 | **Quick training**, **Generous bosses** | More EXP, AP and zeni |
 | **Developer room** | The developers' own test room |
 
-A mod can change pictures, sprites, texts, battle data and scripts, add new files and give Goku new transformations, mostly with small text files.
+A mod can change pictures, sprites, texts, battle data and scripts, add new files and give the fighters new transformations, even tell a story of its own, mostly with small text files.
 
 **Make your own:** *Game > Mod editor* (or E in the list of mods) opens a graphical editor in your browser. Draw sprites and faces, put people, talks, fights and doors on maps, rewrite the dialogue, change enemies and items. Everything goes into a mod of your own, and the editor runs on your PC only. The guide is **[docs/MODS.md](docs/MODS.md)**.
 
