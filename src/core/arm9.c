@@ -110,7 +110,7 @@ static void math_update(void) {
 /* ---- IO ---- */
 static uint32_t io_read(uint32_t a, int size) {
     uint32_t off = a & 0xFFFFFF;
-    if (off >= sizeof io9) return 0;
+    if (off + (uint32_t)size > sizeof io9) return 0;
     if ((off & ~1u) == 0x006) return rt_line();
     if ((off & ~1u) == 0x004) return (rt_line() >= 192 && rt_line() != 262 ? 1u : 0u) | (io9[4] & 0xB8);
     if (off == 0x180 && size >= 2) return ipc_sync_read(0);
@@ -130,7 +130,7 @@ static uint32_t io_read(uint32_t a, int size) {
 }
 static void io_write(uint32_t a, uint32_t v, int size) {
     uint32_t off = a & 0xFFFFFF;
-    if (off >= sizeof io9) return;
+    if (off + (uint32_t)size > sizeof io9) return;
     if (off >= 0x400 && off < 0x600 && size == 4) { if (off < 0x440) gx_write_fifo(v); else gx_write_port(off, v); return; }
     if (off == 0x600 && size == 4) { gx_write_stat(v); return; }
     if (off == 0x180 && size >= 2) { ipc_sync_write(0, v); return; }

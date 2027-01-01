@@ -21,7 +21,7 @@ pushd %BUILD%\obj9 && %CC% -O1 -w -c -I "%R%\src\core" -I ..\gen "%R%\src\core\a
 popd
 pushd %BUILD%\obj7 && %CC% -O1 -w -c -DCPU7 -I "%R%\src\core" -I ..\gen7 "%R%\src\core\arm7.c" ..\gen7\*.c || exit /b 1
 popd
-pushd %BUILD%\objc && %CC% -O2 -w -c -I "%R%\src\core" "%R%\src\core\cpu.c" "%R%\src\core\machine.c" "%R%\src\core\render.c" "%R%\src\core\gx.c" "%R%\src\core\audio.c" "%R%\src\core\text.c" "%R%\src\core\mods.c" "%R%\src\core\modtables.c" "%R%\src\core\modscript.c" "%R%\src\core\modsprite.c" "%R%\src\core\forms.c" "%R%\src\core\snapshot.c" || exit /b 1
+pushd %BUILD%\objc && %CC% -O2 -w -c -I "%R%\src\core" "%R%\src\core\cpu.c" "%R%\src\core\machine.c" "%R%\src\core\render.c" "%R%\src\core\gx.c" "%R%\src\core\audio.c" "%R%\src\core\text.c" "%R%\src\core\mods.c" "%R%\src\core\modtables.c" "%R%\src\core\modscript.c" "%R%\src\core\modsprite.c" "%R%\src\core\forms.c" "%R%\src\core\fixes.c" "%R%\src\core\snapshot.c" || exit /b 1
 popd
 rem headless test harness (development only, not part of the repository)
 if exist dev\boot.c (
@@ -50,6 +50,6 @@ if exist %EXTRACTED%\icon.ico (
 pushd %BUILD%
 llvm-rc /FO app.res app.rc && set RES=%BUILD%\app.res
 popd
-%CC% -Xlinker /SUBSYSTEM:WINDOWS -Xlinker /ENTRY:mainCRTStartup %BUILD%\obj9\*.o %BUILD%\obj7\*.o %BUILD%\objc\cpu.o %BUILD%\objc\machine.o %BUILD%\objc\render.o %BUILD%\objc\gx.o %BUILD%\objc\audio.o %BUILD%\objc\text.o %BUILD%\objc\mods.o %BUILD%\objc\modtables.o %BUILD%\objc\modscript.o %BUILD%\objc\modsprite.o %BUILD%\objc\forms.o %BUILD%\objc\snapshot.o %BUILD%\objf\*.o %RES% -L "%SDL3_DIR%\lib\x64" -lSDL3 -luser32 -lgdi32 -ldwmapi -lshell32 -lcomdlg32 -lwinhttp -o %BUILD%\dbz.exe || exit /b 1
+%CC% -Xlinker /SUBSYSTEM:WINDOWS -Xlinker /ENTRY:mainCRTStartup %BUILD%\obj9\*.o %BUILD%\obj7\*.o %BUILD%\objc\cpu.o %BUILD%\objc\machine.o %BUILD%\objc\render.o %BUILD%\objc\gx.o %BUILD%\objc\audio.o %BUILD%\objc\text.o %BUILD%\objc\mods.o %BUILD%\objc\modtables.o %BUILD%\objc\modscript.o %BUILD%\objc\modsprite.o %BUILD%\objc\forms.o %BUILD%\objc\fixes.o %BUILD%\objc\snapshot.o %BUILD%\objf\*.o %RES% -L "%SDL3_DIR%\lib\x64" -lSDL3 -luser32 -lgdi32 -ldwmapi -lshell32 -lcomdlg32 -lwinhttp -o %BUILD%\dbz.exe || exit /b 1
 copy /y "%SDL3_DIR%\lib\x64\SDL3.dll" %BUILD%\ >nul
 echo built %BUILD%\dbz.exe

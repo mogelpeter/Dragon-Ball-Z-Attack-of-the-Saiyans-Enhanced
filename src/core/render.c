@@ -61,28 +61,34 @@ static void draw_text_bg(Px *line, int y, int eng, int n, uint16_t cnt, uint32_t
     int hofs = rd16(g_io + regb + 0x10 + 4 * n) & 0x1FF, vofs = rd16(g_io + regb + 0x12 + 4 * n) & 0x1FF;
     int w = (size & 1) ? 512 : 256, h = (size & 2) ? 512 : 256;
     int mx = 1, my = 1; if ((cnt >> 6) & 1) mosaic_size(regb, 0, &mx, &my);
-    int yy = (y - y % my + vofs) % h;
+    int yy = (y - y % my + vofs) & (h - 1);
+    static int dn = -2, dy = -1; if (dn == -2) { const char *d = getenv("DBZ_TILEDBG"); if (d) sscanf(d, "%d,%d", &dn, &dy); else dn = -1; }
+    const int dbg_line = dn == n && !eng && y == dy; const uint8_t *ext = NULL; int ext_on = bpp8 && ((dispcnt >> 30) & 1);
+    int last = -1, tile = 0, flip = 0, palnum = 0, ty = (yy & 255) / 8, tx = 0; uint32_t ta = 0, row = 0; uint16_t e = 0;      /* one map entry serves the 8 pixels of its tile */
     for (int x = 0; x < 256; x++) {
-        int xx = (x - x % mx + hofs) % w;
-        uint32_t sb = sbase + ((yy / 256) * ((size & 1) ? 2 : 1) + (xx / 256)) * 0x800;
-        int tx = (xx % 256) / 8, ty = (yy % 256) / 8;
-        uint16_t e = rd16(g_vram + (vbase - 0x06000000u) + sb + 2 * (ty * 32 + tx));
-        int tile = e & 0x3FF, fx = xx & 7, fy = yy & 7;
-        if (e & 0x400) fx = 7 - fx;
-        if (e & 0x800) fy = 7 - fy;
-        uint32_t ta = (vbase - 0x06000000u) + cbase + tile * (bpp8 ? 64 : 32);
-        int idx, palnum = e >> 12;
-        if (bpp8) idx = g_vram[ta + fy * 8 + fx]; else { uint8_t b = g_vram[ta + fy * 4 + fx / 2]; idx = (fx & 1) ? b >> 4 : b & 15; if (idx) idx += palnum * 16; }
-        { static int dn = -2, dy = -1; if (dn == -2) { const char *e = getenv("DBZ_TILEDBG"); if (e) sscanf(e, "%d,%d", &dn, &dy); else dn = -1; } if (dn == n && !eng && y == dy && (x & 7) == 0) fprintf(stderr, "[tile] bg%d x%d y%d entry %04X tile %d data @%05X map @%05X\n", n, x, y, e, tile, (unsigned)(ta - (vbase - 0x06000000u)), (unsigned)(sbase + 2 * (ty * 32 + tx))); }
+        int xx = ((mx > 1 ? x - x % mx : x) + hofs) & (w - 1), fx = xx & 7;
+        if (xx >> 3 != last) {
+        last = xx >> 3; uint32_t sb = sbase + ((yy / 256) * ((size & 1) ? 2 : 1) + (xx / 256)) * 0x800;
+        tx = (xx & 255) / 8;
+        e = rd16(g_vram + (vbase - 0x06000000u) + sb + 2 * (ty * 32 + tx));
+        tile = e & 0x3FF; flip = e & 0x400 ? 7 : 0; palnum = e >> 12; int fy = e & 0x800 ? 7 - (yy & 7) : yy & 7;
+        ta = (vbase - 0x06000000u) + cbase + tile * (bpp8 ? 64 : 32);
+        row = ta + fy * (bpp8 ? 8 : 4);
+        if (ext_on) ext = extpal_ptr(eng, 0, (uint32_t)(n + (n < 2 && (cnt & 0x2000) ? 2 : 0)) * 0x2000 + (uint32_t)palnum * 0x200);
+        if (!bpp8 && mx == 1 && !dbg_line && !rd32l(g_vram + row)) { x += 7 - fx; continue; }      /* an empty row of a tile */
+        }
+        int idx; fx ^= flip;
+        if (bpp8) idx = g_vram[row + fx]; else { uint8_t b = g_vram[row + fx / 2]; idx = (fx & 1) ? b >> 4 : b & 15; if (idx) idx += palnum * 16; }
+        { if (dbg_line && (x & 7) == 0) fprintf(stderr, "[tile] bg%d x%d y%d entry %04X tile %d data @%05X map @%05X\n", n, x, y, e, tile, (unsigned)(ta - (vbase - 0x06000000u)), (unsigned)(sbase + 2 * (ty * 32 + tx))); }
         if (rt_hd_text && !bpp8 && idx) {                                       /* HD text: is this a letter (or label) the game drew into a canvas? */
-            uint32_t ni, addr = vbase + (uint32_t)((ta - (vbase - 0x06000000u)) + fy * 4 + fx / 2); int raw = idx & 15, c = rt_text_vram_pixel(addr, fx & 1, &ni);
+            uint32_t ni, addr = vbase + (uint32_t)((row - (vbase - 0x06000000u)) + fx / 2); int raw = idx & 15, c = rt_text_vram_pixel(addr, fx & 1, &ni);
             if (c >= 0) { text_canvas[eng][n] = c;
                 if (skip_text && rt_text_tagged(c, ni, raw)) {         /* the letter is drawn again at hi-res: here the canvas shows what was there before it (its background), */
                     int u = rt_text_under(c, ni); if (!u) continue;     /* not a hole: a layer below can hold a copy of the same text (the licence screen) that would show through */
                     idx = u + palnum * 16; } }
         }
         if (!idx) continue;
-        if (!line[x].set || prio <= line[x].prio) put(&line[x], rgb(bg_color(eng, dispcnt, n, cnt, palnum, idx, bpp8)), prio, n);
+        if (!line[x].set || prio <= line[x].prio) put(&line[x], rgb(ext ? rd16(ext + idx * 2) : rd16(g_pal + (eng ? 0x400 : 0) + idx * 2)), prio, n);
     }
 }
 
@@ -223,6 +229,7 @@ static void render_rows(uint32_t *fb, int eng, int y0, int y1) {
         }
         uint32_t bld = rd16(g_io + regb + 0x50), eva = rd16(g_io + regb + 0x52), bly = rd16(g_io + regb + 0x54) & 31, bmode = (bld >> 6) & 3;
         uint32_t evb = (eva >> 8) & 31; eva &= 31; if (eva > 16) eva = 16; if (evb > 16) evb = 16; if (bly > 16) bly = 16;
+        const uint32_t mb = rd16(g_io + regb + 0x6C), mf = (mb & 31) > 16 ? 16 : mb & 31, mm = (mb >> 14) & 3;       /* master brightness (screen fades) */
         for (int x = 0; x < 256; x++) {
             uint32_t c = (mode == 0) ? 0xFFFFFF : (line[x].set ? line[x].col : back);
             int see3d = 0;
@@ -246,9 +253,8 @@ static void render_rows(uint32_t *fb, int eng, int y0, int y1) {
                     }
                 }
             }
-            uint32_t mb = rd16(g_io + regb + 0x6C), mf = mb & 31; if (mf > 16) mf = 16;       /* master brightness (screen fades) */
-            if (((mb >> 14) & 3) == 1 && mf) { uint32_t o = 0; for (int sh = 0; sh < 24; sh += 8) { uint32_t v = (c >> sh) & 255; v += (255 - v) * mf / 16; o |= v << sh; } c = o; }
-            else if (((mb >> 14) & 3) == 2 && mf) { uint32_t o = 0; for (int sh = 0; sh < 24; sh += 8) { uint32_t v = (c >> sh) & 255; v -= v * mf / 16; o |= v << sh; } c = o; }
+            if (mm == 1 && mf) { uint32_t o = 0; for (int sh = 0; sh < 24; sh += 8) { uint32_t v = (c >> sh) & 255; v += (255 - v) * mf / 16; o |= v << sh; } c = o; }
+            else if (mm == 2 && mf) { uint32_t o = 0; for (int sh = 0; sh < 24; sh += 8) { uint32_t v = (c >> sh) & 255; v -= v * mf / 16; o |= v << sh; } c = o; }
             fb[y * 256 + x] = c;
             if (!eng) m3d_out[y * 256 + x] = mode == 1 && (dispcnt & 8) && line[x].set && line[x].layer == 0 && (layer_mask & 1);
         }

@@ -10,6 +10,8 @@ uint32_t rt_hook_effect_starts(Cpu *c);     /* r0 number of the effect (0x800000
 uint32_t rt_hook_skill_name(Cpu *c);        /* r8 skill from 1, r5 name of its table, r0 line of its name in btl_mes_BLAST */
 uint32_t rt_hook_skill_help(Cpu *c);        /* in a fight: r4 skill from 1, r1 line of its explanation in btl_mes_BLAST */
 uint32_t rt_hook_skill_title(Cpu *c);       /* r9 fighter, r4 skill from 0, r0 line of its name in btl_mes_BLAST: the title over a scene */
+uint32_t rt_hook_revive_check(Cpu *c);      /* r4 how far the search for a fallen member got */
+uint32_t rt_hook_weaken_sound(Cpu *c);      /* r5 the number to play, the right one is on the stack */
 uint32_t rt_hook_piece_drawn(Cpu *c);       /* r11 animation, r3 tile of one of its pieces (long form) */
 uint32_t rt_hook_skill_works(Cpu *c);       /* r11 fighter, [sp + 8] skill from 0: a skill does what its table line says */
 uint32_t rt_hook_specials_listed(Cpu *c);   /* the list of skills in a fight; r4 fighter, [sp + 0x7C] its skills, [sp + 0x10] the last one + 1 */

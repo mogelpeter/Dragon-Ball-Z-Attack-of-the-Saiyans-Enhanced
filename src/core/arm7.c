@@ -179,7 +179,7 @@ static uint32_t rtc_io(uint32_t v, int write) {
 /* ---- IO ---- */
 static uint32_t io_read(uint32_t a, int size) {
     uint32_t off = a & 0xFFFFFF;
-    if (off >= sizeof io7) return 0;
+    if (off + (uint32_t)size > sizeof io7) return 0;
     if ((off & ~1u) == 0x006) return rt_line();
     if ((off & ~1u) == 0x004) return (rt_line() >= 192 && rt_line() != 262 ? 1u : 0u) | (io7[4] & 0xB8);
     if (off == 0x130) { key_reads7++; return 0x03FF & ~host_keys; }                /* KEYINPUT (active low) */
@@ -201,7 +201,7 @@ static uint32_t io_read(uint32_t a, int size) {
 }
 static void io_write(uint32_t a, uint32_t v, int size) {
     uint32_t off = a & 0xFFFFFF;
-    if (off >= sizeof io7) return;
+    if (off + (uint32_t)size > sizeof io7) return;
     if (off >= 0x400 && off < 0x410 && 0) { static int n; if (n++ < 40) fprintf(stderr, "[snd] wr off %03X size %d val %08X pc %08X\n", off, size, v, arm7_ctx.trace[(arm7_ctx.trace_i + 1023) % 1024]); }
     if (off == 0x138) { rtc_io(v, 1); return; }
     if (off == 0x180 && size >= 2) { ipc_sync_write(1, v); return; }

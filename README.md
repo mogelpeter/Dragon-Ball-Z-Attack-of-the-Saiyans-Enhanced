@@ -7,27 +7,28 @@
 [![Release](https://img.shields.io/github/v/release/mogelpeter/Dragon-Ball-Z-Attack-of-the-Saiyans-Enhanced?style=flat-square&color=2b6cb0&include_prereleases)](https://github.com/mogelpeter/Dragon-Ball-Z-Attack-of-the-Saiyans-Enhanced/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/mogelpeter/Dragon-Ball-Z-Attack-of-the-Saiyans-Enhanced/total?style=flat-square&color=2f855a)](https://github.com/mogelpeter/Dragon-Ball-Z-Attack-of-the-Saiyans-Enhanced/releases)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-718096?style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-4a5568?style=flat-square)](#install)
-[![Status](https://img.shields.io/badge/status-work%20in%20progress-b7791f?style=flat-square)](docs/ROADMAP.md)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Steam%20Deck-4a5568?style=flat-square)](#install)
 [![Written in](https://img.shields.io/badge/written%20in-C%20%2B%20Rust-b7791f?style=flat-square)](#how-it-works)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/Vb48qwrg9B)
 [![Discord user](https://img.shields.io/badge/Discord-%40mogelpeter-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/Vb48qwrg9B)
 
-[Download](https://github.com/mogelpeter/Dragon-Ball-Z-Attack-of-the-Saiyans-Enhanced/releases/latest) &nbsp;|&nbsp; [Install](#install) &nbsp;|&nbsp; [Playing](#playing) &nbsp;|&nbsp; [Status](#status) &nbsp;|&nbsp; [How it works](#how-it-works) &nbsp;|&nbsp; [Roadmap](docs/ROADMAP.md)
+[Download](https://github.com/mogelpeter/Dragon-Ball-Z-Attack-of-the-Saiyans-Enhanced/releases/latest) &nbsp;|&nbsp; [Install](#install) &nbsp;|&nbsp; [Playing](#playing) &nbsp;|&nbsp; [Mods](#mods) &nbsp;|&nbsp; [Status](#status) &nbsp;|&nbsp; [How it works](#how-it-works) &nbsp;|&nbsp; [Roadmap](docs/ROADMAP.md)
 
 </div>
 
 ---
 
-A static recompilation of *Dragon Ball Z: Attack of the Saiyans* (Europe `BRPP` or USA `BRPE`): the game's own ARM code is translated to C and compiled for your PC, with a modern window around it. The same idea as the DQIX Enhanced project, applied to this game. Higher resolution, widescreen, cheats and mods are on the [roadmap](docs/ROADMAP.md).
+A static recompilation of *Dragon Ball Z: Attack of the Saiyans* (Europe `BRPP` or USA `BRPE`): the game's own ARM code is translated to C and compiled for your PC, with a modern window around it. It is not an emulator with a ROM inside, and nothing of the game is in this project: the installer builds everything from your own copy.
 
 | | |
 |---|---|
-| **Native window** | Dark SDL3 window with a menu bar, 60 fps, stacked or side by side screens, fullscreen, integer scaling, screenshots, fast forward. |
-| **One-click installer** | `Install.bat` walks you through ROM, folder and shortcuts, installs the free build tools if they are missing and builds the game for you. No console windows. |
-| **Your saves** | The save file is kept next to the game; export and import it from the *Game* menu (`.sav` and DeSmuME `.dsv`). |
-| **The game's own icon** | Window, shortcuts and the program use the DS title icon, read from your ROM. |
-| **Playable so far** | Title screen, intro, Gohan's house, Master Roshi, the Kame House island, the menu and save points. Battles are next. |
+| **Sharper picture** | 3D at 2x, 4x or 8x resolution and **HD text**: dialogue, names and labels drawn with a real font. Or *Classic*: exactly the DS picture. |
+| **Your screen** | Stacked, side by side or widescreen with a small second screen in a corner, fullscreen, integer scaling. |
+| **Snapshots** | Save the whole game at any moment and go back to it. Your save file stays as it is. |
+| **Mods** | New bosses, harder or easier fights, a Super Saiyan transformation: several mods come with the game, and you can [make your own](docs/MODS.md). |
+| **Cheats** | 52 built-in codes in a list you can search, with a protection that never lets a broken save replace a good one. |
+| **Comfort** | Fast forward, faster messages, five save slots, gamepad and keys as you like, language switch while you play (Europe), screenshots. |
+| **One-click installer** | `Install.bat` asks for the ROM and a folder, gets the free build tools if they are missing and builds the game. Updates are offered in the game. |
 
 The ROM and everything extracted from it are never part of this repository.
 
@@ -87,24 +88,32 @@ If Windows says **"Windows protected your PC"** when you start `Install.bat`: cl
 
 Everything else is in the menu bar. *Game > Language* switches the European release between English, French, German, Italian and Spanish at once (the USA release is English only). *Help > Join the Discord* opens the invite to message the author. Saves, settings and screenshots are in the game folder (*Game > Open the game folder*). *Game > Export save file...* and *Import save file...* move your progress between PCs or from an emulator.
 
-## Status
+## Mods
 
-Work in progress. The full list, what is verified and what is next is in the **[roadmap](docs/ROADMAP.md)**.
+*Game > Mods...* (Shift+F4) turns them on and off. These come with the game, all turned off at first:
+
+| Mod | What it does |
+|---|---|
+| **Super Saiyan** | Goku can become a Super Saiyan in a fight (golden hair and aura, +130 %), and from there a Super Saiyan 2 (upright hair, lightning, +180 %) |
+| **Majin Buu**, **Dream fights** | New bosses: ask the turtle at Kame House |
+| **Hard mode**, **Story mode** | Stronger or weaker enemies and bosses |
+| **Quick training**, **Generous bosses** | More EXP, AP and zeni |
+| **Developer room** | The developers' own test room |
+
+A mod can change pictures, sprites, texts, battle data and scripts, add new files and give Goku new transformations, mostly with small text files. The guide is **[docs/MODS.md](docs/MODS.md)**; the tool for it, `dbzpack`, lies next to the game.
+
+## Status
 
 | Area | State |
 |---|---|
-| Boot, 2D and 3D rendering, input, touch | Working |
-| Audio | Working |
-| Saves (in game, export, import) | Working |
-| Installer (with a report to share when something fails), uninstaller | Working |
-| Battles, all later chapters | Not tested yet |
-| USA version, cheats (with a message speed cheat), gamepad | Working |
-| Save slots, bug report, update window, language switch (EU) | Working |
-| Widescreen layout | Working |
-| Linux / Steam Deck (`Install.sh`, `Update.sh`) | Builds and runs (tested under WSL), keys instead of a menu bar |
-| Hi-res 3D (Enhanced mode) | Working |
-| Mods: files, battle data, texts, scripts, sprites ([guide](docs/MODS.md)); seven come with the game | Working; new playable characters open |
-| HD text (dialogue and labels) | Working; battle messages planned |
+| Fields, dialogue, menus, fights, bosses | Working, Europe and USA |
+| Picture, sound, touch, gamepad | Working |
+| Saves, snapshots, cheats, mods | Working |
+| Installer, updates, uninstaller | Working on Windows; on Linux from the terminal |
+| Linux / Steam Deck | Builds and runs (tested under WSL), keys instead of a menu bar |
+| New playable characters by mods | Open |
+
+Something looks wrong? **F10** makes one file with everything needed to find it. What was done, how it was checked and what is open is in the **[roadmap](docs/ROADMAP.md)**.
 
 ## How it works
 
@@ -116,6 +125,7 @@ your ROM --ndsx--> arm9.bin, arm7.bin, files --armlift--> C code --clang--> dbz.
 - **`tools/armlift`** turns every ARM basic block of both CPUs into a C function.
 - **`src/core`** is the console around that code: memory bus, interrupts, DMA, 2D engines, 3D geometry engine and rasterizer, 16 channel audio, game card and save memory.
 - **`src/app`** is the SDL3 window, menu, settings and input.
+- **`tools/dbzpack`** turns the game's pictures, sprites, texts, scripts and tables into files you can edit, and back, for mods.
 
 Details and findings: [docs/ANALYSIS.md](docs/ANALYSIS.md).
 
@@ -135,10 +145,10 @@ Needs Rust (MSVC), the Visual Studio C++ build tools, LLVM (clang) and the SDL3 
 |---|---|
 | `Install.bat`, `Install.sh`, `Update.bat`, `Update.sh` | Start the installer (Windows / Linux), rebuild after an update, the in-game updater (Linux) |
 | `src/core`, `src/app` | Runtime and front end |
-| `tools/` | `ndsx` and `armlift` (Rust) |
+| `tools/` | `ndsx`, `armlift` and `dbzpack` (Rust) |
 | `installer/` | Wizard, build driver, uninstaller |
-| `scripts/` | `build.bat` |
-| `docs/` | Roadmap and analysis notes |
+| `scripts/` | Build scripts for Windows and Linux |
+| `docs/` | [How to make mods](docs/MODS.md), [roadmap](docs/ROADMAP.md), [HD text](docs/HD-TEXT.md), [analysis](docs/ANALYSIS.md) |
 
 ## ROM facts
 
@@ -167,7 +177,7 @@ Thanks to **[@Davidovariel6](https://github.com/Davidovariel6)** for contributin
 Big thanks to **[sackchief](https://github.com/sackchief)** and his **[DQIX Enhanced](https://github.com/sackchief/dqix-enhanced)** project (the Dragon Quest IX recompilation). It was the model this project orients itself on; no code of it is used here, but these ideas and features were taken from it as a guide:
 
 - the whole approach: recompile the game's own ARM code to C and build it on your PC from your own cartridge dump, with a modern window around it;
-- **Classic and Enhanced mode** (exact DS picture, or hi-res 3D with smooth textures) and the **widescreen layouts**;
+- **Classic and Enhanced mode** (exact DS picture, or hi-res 3D) and the **widescreen layouts**;
 - **HD text**: redrawing the game's letters with a TrueType font at full resolution, and the idea of "labels" for text that is a picture;
 - the **cheats menu**, **save slots**, the in-window **update check** and the bug report / Discord entries in the menu.
 

@@ -168,43 +168,59 @@ static int texel(const Poly *p, int u, int v, uint16_t *c) {
     return 0;
 }
 
-/* ---- a tiny thread pool (also used by render.c): rt_par_run(fn, arg, n) runs fn(0..n-1) on worker threads (the caller takes part) and returns when all are done ---- */
+/* ---- a small thread pool (also used by render.c): rt_par_run(fn, arg, n) runs fn(0..n-1) on worker threads (the caller takes part) and returns when all
+   are done. It waits for the jobs, not for the threads: a worker that wakes up late finds nothing left and holds nobody up. ---- */
 #ifdef _WIN32
 #include <windows.h>
-typedef struct { void (*fn)(int, void *); void *arg; int next, n, done; } ParJob;
-static ParJob pj; static HANDLE pj_go, pj_fin; static LONG pj_workers_busy; static int pj_nthreads;
-static DWORD WINAPI par_worker(LPVOID u) {
-    (void)u;
-    for (;;) {
-        WaitForSingleObject(pj_go, INFINITE);
-        for (;;) { int i = (int)InterlockedIncrement((volatile LONG *)&pj.next) - 1; if (i >= pj.n) break; pj.fn(i, pj.arg); }
-        if (InterlockedDecrement(&pj_workers_busy) == 0) SetEvent(pj_fin);
-    }
-    return 0;
-}
-void rt_par_run(void (*fn)(int, void *), void *arg, int n) {
-    if (!pj_nthreads) {
-        SYSTEM_INFO si; GetSystemInfo(&si); pj_nthreads = (int)si.dwNumberOfProcessors - 1; if (pj_nthreads > 15) pj_nthreads = 15; if (pj_nthreads < 1) pj_nthreads = 1;
-        pj_go = CreateSemaphoreW(NULL, 0, 64, NULL); pj_fin = CreateEventW(NULL, FALSE, FALSE, NULL);
-        for (int i = 0; i < pj_nthreads; i++) CloseHandle(CreateThread(NULL, 0, par_worker, NULL, 0, NULL));
-    }
-    pj.fn = fn; pj.arg = arg; pj.n = n; pj.next = 0; pj_workers_busy = pj_nthreads;
-    ReleaseSemaphore(pj_go, pj_nthreads, NULL);
-    for (;;) { int i = (int)InterlockedIncrement((volatile LONG *)&pj.next) - 1; if (i >= pj.n) break; fn(i, arg); }
-    WaitForSingleObject(pj_fin, INFINITE);
-}
+typedef HANDLE Sem;
+static void sem_make(Sem *s) { *s = CreateSemaphoreW(NULL, 0, 1024, NULL); }
+static void sem_up(Sem *s, int n) { ReleaseSemaphore(*s, n, NULL); }
+static void sem_down(Sem *s) { WaitForSingleObject(*s, INFINITE); }
+static int cpu_count(void) { SYSTEM_INFO si; GetSystemInfo(&si); return (int)si.dwNumberOfProcessors; }
 #else
 #include <pthread.h>
+#include <semaphore.h>
 #include <unistd.h>
-typedef struct { void (*fn)(int, void *); void *arg; int i; } ParArg;
-static void *par_thunk(void *u) { ParArg *x = u; x->fn(x->i, x->arg); return NULL; }
-void rt_par_run(void (*fn)(int, void *), void *arg, int n) {            /* simple: one thread per band, joined at the end */
-    pthread_t th[64]; ParArg a[64]; if (n > 64) n = 64;
-    for (int i = 1; i < n; i++) { a[i].fn = fn; a[i].arg = arg; a[i].i = i; pthread_create(&th[i], NULL, par_thunk, &a[i]); }
-    fn(0, arg);
-    for (int i = 1; i < n; i++) pthread_join(th[i], NULL);
-}
+typedef sem_t Sem;
+static void sem_make(Sem *s) { sem_init(s, 0, 0); }
+static void sem_up(Sem *s, int n) { while (n-- > 0) sem_post(s); }
+static void sem_down(Sem *s) { while (sem_wait(s)) {} }
+static int cpu_count(void) { return (int)sysconf(_SC_NPROCESSORS_ONLN); }
 #endif
+static struct { void (*fn)(int, void *); void *arg; int n; } pj; static int pj_left, pj_done, pj_nthreads = -1; static Sem pj_go, pj_fin;
+/* Takes one job and does it: -1 = none left, 1 = it was the last one to end. What a job needs is read after it was taken: the next rt_par_run
+   cannot begin before every job taken has ended. */
+static int par_one(void) {
+    int l = __atomic_load_n(&pj_left, __ATOMIC_ACQUIRE);
+    do { if (l <= 0) return -1; } while (!__atomic_compare_exchange_n(&pj_left, &l, l - 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));
+    int n = pj.n; pj.fn(n - l, pj.arg);
+    return __atomic_add_fetch(&pj_done, 1, __ATOMIC_ACQ_REL) == n;
+}
+static void par_loop(void) { for (;;) { sem_down(&pj_go); for (int r; (r = par_one()) >= 0; ) if (r) sem_up(&pj_fin, 1); } }
+#ifdef _WIN32
+static DWORD WINAPI par_worker(LPVOID u) { (void)u; par_loop(); return 0; }
+static int par_start(void) { HANDLE h = CreateThread(NULL, 0, par_worker, NULL, 0, NULL); if (h) CloseHandle(h); return h != NULL; }
+#else
+static void *par_worker(void *u) { (void)u; par_loop(); return NULL; }
+static int par_start(void) { pthread_t t; if (pthread_create(&t, NULL, par_worker, NULL)) return 0; pthread_detach(t); return 1; }
+#endif
+void rt_par_run(void (*fn)(int, void *), void *arg, int n) {
+    if (n <= 0) return;
+    if (pj_nthreads < 0) {
+        int want = cpu_count() - 1; if (want > 15) want = 15; if (want < 1) want = 1;
+        sem_make(&pj_go); sem_make(&pj_fin); pj_nthreads = 0; while (pj_nthreads < want && par_start()) pj_nthreads++;
+    }
+    pj.fn = fn; pj.arg = arg; pj.n = n; pj_done = 0; __atomic_store_n(&pj_left, n, __ATOMIC_RELEASE);
+    int wake = n - 1 < pj_nthreads ? n - 1 : pj_nthreads; if (wake > 0) sem_up(&pj_go, wake);
+    int last = 0; for (int r; (r = par_one()) >= 0; ) last |= r;
+    if (last) return;
+    for (int i = 0; i < 4000 && __atomic_load_n(&pj_done, __ATOMIC_ACQUIRE) != n; i++) {      /* the others are nearly done: sleeping would take longer */
+#if defined(__x86_64__) || defined(__i386__)
+        __builtin_ia32_pause();
+#endif
+    }
+    sem_down(&pj_fin);
+}
 
 /* Decoded texels, cached per frame: the same texture is sampled many times per frame, and at hi-res thousands of times per texel. */
 typedef struct { uint32_t tp, pltt, gen, frame; int w, h; size_t cap; uint32_t *val, *stamp; int used; } TexCache;      /* frame: last frame that handed this entry out */
@@ -264,6 +280,14 @@ static const uint32_t *hires_word(const Poly *p, int S) {          /* the hi-res
 }
 
 /* ---------------------------------------------------------------- rasterizer ---- */
+static inline int ifloor(double v) { int i = (int)v; return i - (v < i && i != INT32_MIN); }      /* (int)floor(v) without a call */
+/* the columns of a row where w = a * x + b (x at the pixel's centre) can be 0 or more: cuts [*lo, *hi], one pixel wide of the mark (the exact test follows) */
+static inline void span(double a, double b, int *lo, int *hi) {
+    if (a == 0) return;
+    double x = -(b + 1e-8) / a - 0.5;                          /* the exact test lets -1e-9 pass: on a nearly level edge that is many columns */
+    if (a > 0) { if (x - 1 > *lo) *lo = x - 1 > *hi ? *hi + 1 : (int)(x - 1); }
+    else if (x + 2 < *hi) *hi = x + 2 < *lo ? *lo - 1 : (int)(x + 2);
+}
 typedef struct { double x, y, z, iw, r, g, b, s, t; } SV;      /* screen vertex, attributes pre-divided by w */
 
 static void uv_window(const Poly *p, int *u0, int *u1, int *v0, int *v1) {   /* the texels the polygon covers: first and last column / row */
@@ -286,8 +310,12 @@ static void raster_tri(const Poly *p, const SV *a, const SV *b, const SV *c, int
     int rs = (p->texparam >> 16) & 1, rt = (p->texparam >> 17) & 1, fs = (p->texparam >> 18) & 1, ft = (p->texparam >> 19) & 1;
     (void)front;
     int wu0 = 0, wu1 = 0, wv0 = 0, wv1 = 0; if (gx_smooth && cur_scale > 1) uv_window(p, &wu0, &wu1, &wv0, &wv1);
-    for (int y = miny; y <= maxy; y++) for (int x = minx; x <= maxx; x++) {
-        double px = x + 0.5, py = y + 0.5;
+    const double a0 = (b->y - c->y) * inva, a1 = (c->y - a->y) * inva;
+    for (int y = miny; y <= maxy; y++) {
+        int xl = minx, xr = maxx; const double yc = y + 0.5, b0 = (b->x * (c->y - yc) - (b->y - yc) * c->x) * inva, b1 = (c->x * (a->y - yc) - (c->y - yc) * a->x) * inva;
+        span(a0, b0, &xl, &xr); span(a1, b1, &xl, &xr); span(-a0 - a1, 1.0 - b0 - b1, &xl, &xr);
+      for (int x = xl; x <= xr; x++) {
+        double px = x + 0.5, py = yc;
         double w0 = ((b->x - px) * (c->y - py) - (b->y - py) * (c->x - px)) * inva;
         double w1 = ((c->x - px) * (a->y - py) - (c->y - py) * (a->x - px)) * inva;
         double w2 = 1.0 - w0 - w1;
@@ -298,22 +326,21 @@ static void raster_tri(const Poly *p, const SV *a, const SV *b, const SV *c, int
         if (depth_eq) { if (fabs(d - zbuf[o]) > 0.0002) continue; } else if (!(d < zbuf[o])) continue;
         double iw = w0 * a->iw + w1 * b->iw + w2 * c->iw; if (iw <= 0) continue;
         const double rin = 1.0 / iw;
-        double r = (w0 * a->r + w1 * b->r + w2 * c->r) * rin, g = (w0 * a->g + w1 * b->g + w2 * c->g) * rin, bl = (w0 * a->b + w1 * b->b + w2 * c->b) * rin;
-        int ta = 31;
+        int ta = 31; double tr = 1, tg = 1, tb = 1;
         if (use_tex) {
             double s = (w0 * a->s + w1 * b->s + w2 * c->s) * rin, t = (w0 * a->t + w1 * b->t + w2 * c->t) * rin;
-            uint16_t tc; double tr, tg, tb;
-            #define WRAPUV(uu, vv) do { if (rs) { int k = uu >= 0 ? uu / sw : -((-uu + sw - 1) / sw); int um = uu - k * sw; uu = (fs && (k & 1)) ? sw - 1 - um : um; } else { if (uu < 0) uu = 0; if (uu >= sw) uu = sw - 1; } \
+            uint16_t tc;
+            #define WRAPUV(uu, vv) do { if ((unsigned)(uu) < (unsigned)sw && (unsigned)(vv) < (unsigned)th) break; if (rs) { int k = uu >= 0 ? uu / sw : -((-uu + sw - 1) / sw); int um = uu - k * sw; uu = (fs && (k & 1)) ? sw - 1 - um : um; } else { if (uu < 0) uu = 0; if (uu >= sw) uu = sw - 1; } \
                                        if (rt) { int k = vv >= 0 ? vv / th : -((-vv + th - 1) / th); int vm = vv - k * th; vv = (ft && (k & 1)) ? th - 1 - vm : vm; } else { if (vv < 0) vv = 0; if (vv >= th) vv = th - 1; } } while (0)
             if (hi) {                                          /* HD text: the word drawn again at this pass's scale */
-                int S = cur_scale, u = (int)floor(s * S), v = (int)floor(t * S); if (u < 0) u = 0; if (v < 0) v = 0; if (u >= sw * S) u = sw * S - 1; if (v >= th * S) v = th * S - 1;
+                int S = cur_scale, u = ifloor(s * S), v = ifloor(t * S); if (u < 0) u = 0; if (v < 0) v = 0; if (u >= sw * S) u = sw * S - 1; if (v >= th * S) v = th * S - 1;
                 uint32_t hv = hi[(size_t)v * sw * S + u]; tc = (uint16_t)(hv & 0x7FFF); ta = (int)(hv >> 16);
                 tr = (tc & 31) / 31.0; tg = ((tc >> 5) & 31) / 31.0; tb = ((tc >> 10) & 31) / 31.0;
             } else if (gx_smooth && cur_scale > 1) {            /* Enhanced: bilinear filter of the colours of the four nearest texels */
                 /* Coverage is the nearest texel's, as on the DS: the sprites are 8x8 cells cut from sheets with transparent gaps, and a blended alpha made the
                    cell borders half transparent (thin lines through every sprite). Only formats with a real alpha channel (A3I5, A5I3) blend it. */
-                double fu = s - 0.5, fv = t - 0.5; int u0 = (int)floor(fu), v0 = (int)floor(fv); double ax = fu - u0, ay = fv - v0, sr = 0, sg = 0, sb = 0, sw4 = 0, sa = 0;
-                int nu = (int)floor(s), nv = (int)floor(t), na = 0, fmt = (p->texparam >> 26) & 7;
+                double fu = s - 0.5, fv = t - 0.5; int u0 = ifloor(fu), v0 = ifloor(fv); double ax = fu - u0, ay = fv - v0, sr = 0, sg = 0, sb = 0, sw4 = 0, sa = 0;
+                int nu = ifloor(s), nv = ifloor(t), na = 0, fmt = (p->texparam >> 26) & 7;
                 if (nu < wu0) nu = wu0; if (nu > wu1) nu = wu1; if (nv < wv0) nv = wv0; if (nv > wv1) nv = wv1;
                 for (int k = 0; k < 4; k++) {
                     int uu = u0 + (k & 1), vv = v0 + (k >> 1); double wgt = ((k & 1) ? ax : 1 - ax) * ((k >> 1) ? ay : 1 - ay);
@@ -328,10 +355,13 @@ static void raster_tri(const Poly *p, const SV *a, const SV *b, const SV *c, int
                 if (sw4 > 0) { tr = sr / sw4 / 31.0; tg = sg / sw4 / 31.0; tb = sb / sw4 / 31.0; } else { tr = tg = tb = 0; }
                 ta = (fmt == 1 || fmt == 6) ? (int)(sa + 0.5) : na;
             } else {
-                int u = (int)floor(s), v = (int)floor(t); WRAPUV(u, v);
-                ta = texel_c(tce, p, u, v, &tc);
+                int u = ifloor(s), v = ifloor(t); WRAPUV(u, v);
+                ta = texel_c(tce, p, u, v, &tc); if (!ta && mode != 1) continue;
                 tr = (tc & 31) / 31.0; tg = ((tc >> 5) & 31) / 31.0; tb = ((tc >> 10) & 31) / 31.0;
             }
+        }
+        double r = (w0 * a->r + w1 * b->r + w2 * c->r) * rin, g = (w0 * a->g + w1 * b->g + w2 * c->g) * rin, bl = (w0 * a->b + w1 * b->b + w2 * c->b) * rin;
+        if (use_tex) {
             if (mode == 1) { double k = ta / 31.0; r = tr * k + r * (1 - k); g = tg * k + g * (1 - k); bl = tb * k + bl * (1 - k); ta = 31; }
             else { r *= tr; g *= tg; bl *= tb; }
         }
@@ -346,6 +376,7 @@ static void raster_tri(const Poly *p, const SV *a, const SV *b, const SV *c, int
         }
         fbuf[o] = (na >= 31 ? 0xFF000000u : na << 27) | (R << 16) | (G << 8) | B;
         if (pa >= 31 || ((p->attr >> 11) & 1)) zbuf[o] = (float)d;
+      }
     }
 }
 
@@ -365,18 +396,19 @@ static void clip_plane(Clip *c, int axis_z, int sign) {          /* keep points 
     *c = o;
 }
 
-typedef struct { const Poly *p; SV a, b, c; int front; TexCache *tce; const uint32_t *hi; } Tri;
-#define GX_BANDS 16                                             /* horizontal bands rasterized in parallel (also at 1x: the 3D runs inside the frame budget) */
+typedef struct { const Poly *p; SV a, b, c; int front, ylo, yhi; TexCache *tce; const uint32_t *hi; } Tri;      /* ylo, yhi: rows it can touch */
+#define GX_BANDS 32                                             /* horizontal bands rasterized in parallel (also at 1x: the 3D runs inside the frame budget) */
 static uint32_t clear_col; static float clear_z;
 static Tri *tris; static int ntri, captri, tri_tex_on, tri_blend_on;
 static void band_job(int band, void *arg) {                     /* every band sees all triangles in order, so the result equals the single-threaded one */
     (void)arg; int y0 = RH * band / GX_BANDS, y1 = RH * (band + 1) / GX_BANDS;
     for (int i = y0 * RW; i < y1 * RW; i++) { fbuf[i] = clear_col; zbuf[i] = clear_z; }      /* clearing the band is part of its job */
-    for (int i = 0; i < ntri; i++) raster_tri(tris[i].p, &tris[i].a, &tris[i].b, &tris[i].c, tris[i].front, tri_tex_on, tri_blend_on, tris[i].tce, tris[i].hi, y0, y1);
+    for (int i = 0; i < ntri; i++) if (tris[i].ylo < y1 && tris[i].yhi >= y0) raster_tri(tris[i].p, &tris[i].a, &tris[i].b, &tris[i].c, tris[i].front, tri_tex_on, tri_blend_on, tris[i].tce, tris[i].hi, y0, y1);
 }
 static void add_tri(const Poly *p, const SV *a, const SV *b, const SV *c, int front, TexCache *tce, const uint32_t *hi) {
     if (ntri == captri) { captri = captri ? captri * 2 : 1024; tris = realloc(tris, sizeof(Tri) * captri); }
     Tri *t = &tris[ntri++]; t->p = p; t->a = *a; t->b = *b; t->c = *c; t->front = front; t->tce = tce; t->hi = hi;
+    double lo = fmin(a->y, fmin(b->y, c->y)), hi_y = fmax(a->y, fmax(b->y, c->y)); t->ylo = lo < 0 ? 0 : lo > RH ? RH : (int)lo; t->yhi = hi_y > RH ? RH : hi_y < 0 ? 0 : (int)hi_y + 1;
 }
 /* An edge of a wire-frame polygon: a line one DS dot thick (cur_scale pixels), both end dots included, as two triangles. The strip is one dot wide across the
    line's longer direction, so at 1x every column (or row) gets exactly one pixel. a == b gives a single dot. */

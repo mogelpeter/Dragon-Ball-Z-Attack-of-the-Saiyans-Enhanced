@@ -27,6 +27,7 @@ static SDL_AudioStream *astream;
 static SDL_Window *win; static SDL_Renderer *ren; static SDL_Texture *tex[2];
 static uint32_t fb[2][256 * 192];
 static char base[600], datadir[700], rompath[800], savepath[700];
+static uint64_t drawn_clock = ~0ull;                           /* machine_clock of the picture in the textures */
 static int running = 1, paused, turbo, focused = 1, mouse, was_idle;
 static SDL_Gamepad *pad;
 static SDL_Texture *texhi[2]; static int texhi_w[2], texhi_h[2];                  /* Enhanced: the hi-res 3D screen */
@@ -617,7 +618,7 @@ static void sn_load(int e, int force) {
     rt_eeprom_flush_now();                                                   /* the save file is up to date before the game changes under it */
     char d[800], p[1000], u[1000], un[1100]; sn_dir(d, sizeof d); SDL_CreateDirectory(d); sn_path(e, p, sizeof p); sn_path(SN_UNDO, u, sizeof u); snprintf(un, sizeof un, "%s.new", u);
     const char *werr = rt_snap_write(un, APP_VERSION, fb[0], fb[1]);       /* the game as it is now, for "Undo the last load" */
-    char m[700]; int r = rt_snap_load(p, APP_VERSION, force, m, sizeof m);
+    char m[700]; int r = rt_snap_load(p, APP_VERSION, force, m, sizeof m); drawn_clock = ~0ull;      /* (also when paused: another picture now) */
     if (r) {
         remove(un);
         if (r == 2) { char q[900]; snprintf(q, sizeof q, "%s\n\nLoad it anyway? The game may show the files of the mods loaded now where the snapshot had others. Your save is not changed either way.", m); dl_open(DL_SNAPMODS, e, "Snapshot", q, "Load anyway", "Cancel", 1); }
@@ -953,6 +954,7 @@ int main(int argc, char **argv) {
         while (SDL_PollEvent(&ev)) {
             switch (ev.type) {
             case SDL_EVENT_QUIT: running = 0; break;
+            case SDL_EVENT_RENDER_TARGETS_RESET: case SDL_EVENT_RENDER_DEVICE_RESET: drawn_clock = ~0ull; break;      /* the textures are empty now */
             case SDL_EVENT_WINDOW_FOCUS_LOST: focused = 0; break;
             case SDL_EVENT_WINDOW_FOCUS_GAINED: focused = 1; break;
             case SDL_EVENT_GAMEPAD_ADDED: if (!pad) pad = SDL_OpenGamepad(ev.gdevice.which); break;
@@ -1036,6 +1038,8 @@ int main(int argc, char **argv) {
         touch_down = mouse && !idle;
         if (idle && !paused) was_idle = 1;
         Uint64 work_t0 = SDL_GetTicksNS();
+        static Uint64 shown_ns; const int show_it = idle || !turbo || work_t0 - shown_ns >= frame_ns;      /* fast forward: only as many pictures as the eye and the screen can take */
+        if (show_it) shown_ns = work_t0;
         if (!idle) {
             uint16_t ext; host_keys = poll_keys(&ext);
             { static uint16_t mk, me; if (was_idle) { mk = host_keys; me = ext; was_idle = 0; }   /* a key or button still held from a panel (the Enter that closed it) reaches the game only after it is let go */
@@ -1052,19 +1056,21 @@ int main(int argc, char **argv) {
                 dl_open(DL_REFUSED, 0, "Your save was protected", "The game just wrote a save that came out broken (its checksums do not match), so it was NOT written over your save file: the last good save on disk is kept, and nothing is lost that was saved before.\n\nThis can come from a cheat. Turn all cheats off now? (The refused save is kept as a .refused file for a bug report.)", "Turn cheats off", "Keep them", 0); } }
         }
         audio_pump(idle);
-        rt_render_screens(fb[0], fb[1]);
+        if (!show_it) { rt_text_begin_frame(); fps_n++; continue; }                    /* (the HD text keeps its books every frame) */
+        const int fresh = machine_clock != drawn_clock;                                /* paused or in a panel: the game's picture is still the same */
+        if (fresh) { drawn_clock = machine_clock; rt_render_screens(fb[0], fb[1]); }
         if (!idle && !turbo && g_set.res3d > 1) {
             Uint64 work = SDL_GetTicksNS() - work_t0;
             if (work > frame_ns * 9 / 10) { ar_slow++; ar_fast = 0; } else if (work < frame_ns * 45 / 100) { ar_fast++; ar_slow = 0; } else { if (ar_slow > 0) ar_slow--; ar_fast = 0; }
             if (ar_slow >= 20 && ar_cap > 2) { ar_cap = gx_scale > 2 ? gx_scale / 2 : 2; ar_slow = 0; if (ar_wait < 7200) ar_wait *= 2; }
             else if (ar_fast >= ar_wait && ar_cap < g_set.res3d) { ar_cap *= 2; ar_fast = 0; }
         }
-        for (int i = 0; i < 2; i++) SDL_UpdateTexture(tex[i], NULL, fb[i], 256 * 4);
+        if (fresh) for (int i = 0; i < 2; i++) SDL_UpdateTexture(tex[i], NULL, fb[i], 256 * 4);
         SDL_Texture *show[2] = { tex[0], tex[1] };
         for (int sc = 0; sc < 2; sc++) if (rt_hires_has[sc]) {                       /* Enhanced: this screen at hi-res (3D layer and / or HD text) */
             int hw = 256 * rt_hires_scale, hh = 192 * rt_hires_scale;
             if (!texhi[sc] || texhi_w[sc] != hw || texhi_h[sc] != hh) { if (texhi[sc]) SDL_DestroyTexture(texhi[sc]); texhi[sc] = SDL_CreateTexture(ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, hw, hh); texhi_w[sc] = hw; texhi_h[sc] = hh; }
-            if (texhi[sc]) { SDL_SetTextureScaleMode(texhi[sc], g_set.smooth ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_PIXELART); SDL_UpdateTexture(texhi[sc], NULL, rt_hires_buf[sc], hw * 4); show[sc] = texhi[sc]; }
+            if (texhi[sc]) { SDL_SetTextureScaleMode(texhi[sc], g_set.smooth ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_PIXELART); if (fresh) SDL_UpdateTexture(texhi[sc], NULL, rt_hires_buf[sc], hw * 4); show[sc] = texhi[sc]; }
         }
         SDL_SetRenderDrawColor(ren, 22, 22, 25, 255); SDL_RenderClear(ren);
         SDL_FRect t, b; screen_rects(&t, &b);
