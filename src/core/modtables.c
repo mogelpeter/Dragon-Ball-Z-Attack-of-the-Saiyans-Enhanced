@@ -142,7 +142,7 @@ uint8_t *tab_apply(const uint8_t *cur, size_t n, const Blob *orig, int norig, co
                 continue;
             }
             if (col > ncol || map[col] < 0) { if (!num[0]) continue; ERR("%s.tsv line %d: more cells than column names", table, line); }
-            if (every && !num[0]) continue;
+            if (!num[0]) continue;                                         /* an empty cell changes nothing ("" in a text column empties the text) */
             if (rank[col] && (col != textcol || (best == 1 && row < t->rows))) continue;      /* the text of another language */
             const Field *f = &t->f[map[col]]; Cell v = { 0 }; int op; double by;
             if (every && f->type == 7) ERR("%s.tsv line %d, %s: texts cannot be set for all rows", table, line, f->name);

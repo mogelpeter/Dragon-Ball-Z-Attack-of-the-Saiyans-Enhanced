@@ -37,6 +37,7 @@ else
   cp -a "$GAME/dbz" "$GAME/version.txt" "$PREV/game/" 2>/dev/null
   for p in $PARTS; do [ -e "update/stage/$p" ] && { rm -rf "$p"; cp -a "update/stage/$p" "$p"; }; done
   cp -f update/stage/game/dbz "$GAME/dbz"; cp -f update/stage/game/version.txt "$GAME/version.txt"
+  [ -f update/stage/game/dbzpack ] && { rm -f "$GAME/dbzpack"; cp -f update/stage/game/dbzpack "$GAME/dbzpack"; }      # (removed first: the mod editor may be running)
   rm -rf "$DATA"; mv update/stage/game/data "$DATA"
   rm -rf update/stage; echo "updated $OLD -> $TAG" >> "$LOG"
   (cd "$GAME" && nohup ./dbz >/dev/null 2>&1 &)

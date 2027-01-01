@@ -39,6 +39,7 @@ const MenuItem g_menu_items[] = {
         END,
         SEP,
         IT(MI_MODS, "&Mods...", "Shift+F4"),
+        IT(MI_MODEDIT, "Mod &editor (opens in your browser)", NULL),
         SEP,
         IT(MI_SHOT, "Save &screenshot", "F12"),
         IT(MI_OPEN_GAME, "Open the game &folder (saves, screenshots)", NULL),

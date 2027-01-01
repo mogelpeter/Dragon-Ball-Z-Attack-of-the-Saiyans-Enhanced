@@ -178,3 +178,28 @@ pub fn encode(arm9: Option<&[u8]>, d: &[u8], pal: &[u16], px: &[u8]) -> Result<V
     }
     Ok(o)
 }
+
+/// The second picture of a field map, behind the first one and as big: what the ground is like. Every 2 x 2 pixels are one place; the low halves of
+/// its four bytes hold where one can walk (top right), what hurts (top left), shadow and visible steps (bottom right) and the area of the
+/// enemies (bottom left), one bit per height where it matters (8 = the lowest). The high half of a byte says what lies before a figure:
+/// 128 before one on the lowest height only ... 16 before all. Battle backgrounds have none.
+pub fn ground(arm9: Option<&[u8]>, d: &[u8]) -> Result<Vec<u8>, String> {
+    let p = decode(arm9, d)?;
+    if p.kind != "dMAP" { return Err("not a map".into()); }
+    let end = u32le(d, 8)?;
+    let t = offsets(arm9.ok_or("arm9.bin is needed")?, p.w)?;
+    let (px, n) = unpack(&t, d.get(end..).filter(|b| !b.is_empty()).ok_or("this map has no ground")?, p.w * p.h)?;
+    if px.len() != p.w * p.h || d.len() - end > n + 3 { return Err("this map has no ground".into()); }
+    Ok(px)
+}
+pub fn set_ground(arm9: Option<&[u8]>, d: &[u8], px: &[u8]) -> Result<Vec<u8>, String> {
+    let old = ground(arm9, d)?;
+    if px.len() != old.len() { return Err("the ground has another size than the map".into()); }
+    if px == old { return Ok(d.to_vec()); }
+    let w = d[6] as usize * 8;
+    let mut o = d[..u32le(d, 8)?].to_vec();
+    o.extend_from_slice(&pack(&offsets(arm9.ok_or("arm9.bin is needed")?, w)?, px));
+    if o.len() % 2 == 1 { o.push(0); }
+    if ground(arm9, &o)? != px { return Err("internal error: the ground does not read back the same".into()); }
+    Ok(o)
+}

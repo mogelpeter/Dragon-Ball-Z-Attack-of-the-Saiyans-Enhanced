@@ -100,7 +100,9 @@ Everything else is in the menu bar. *Game > Language* switches the European rele
 | **Quick training**, **Generous bosses** | More EXP, AP and zeni |
 | **Developer room** | The developers' own test room |
 
-A mod can change pictures, sprites, texts, battle data and scripts, add new files and give Goku new transformations, mostly with small text files. The guide is **[docs/MODS.md](docs/MODS.md)**; the tool for it, `dbzpack`, lies next to the game.
+A mod can change pictures, sprites, texts, battle data and scripts, add new files and give Goku new transformations, mostly with small text files.
+
+**Make your own:** *Game > Mod editor* (or E in the list of mods) opens a graphical editor in your browser. Draw sprites and faces, put people, talks, fights and doors on maps, rewrite the dialogue, change enemies and items. Everything goes into a mod of your own, and the editor runs on your PC only. The guide is **[docs/MODS.md](docs/MODS.md)**.
 
 ## Status
 
@@ -125,7 +127,7 @@ your ROM --ndsx--> arm9.bin, arm7.bin, files --armlift--> C code --clang--> dbz.
 - **`tools/armlift`** turns every ARM basic block of both CPUs into a C function.
 - **`src/core`** is the console around that code: memory bus, interrupts, DMA, 2D engines, 3D geometry engine and rasterizer, 16 channel audio, game card and save memory.
 - **`src/app`** is the SDL3 window, menu, settings and input.
-- **`tools/dbzpack`** turns the game's pictures, sprites, texts, scripts and tables into files you can edit, and back, for mods.
+- **`tools/dbzpack`** is the mod editor; it also turns the game's pictures, sprites, texts, scripts and tables into files you can edit, and back.
 
 Details and findings: [docs/ANALYSIS.md](docs/ANALYSIS.md).
 

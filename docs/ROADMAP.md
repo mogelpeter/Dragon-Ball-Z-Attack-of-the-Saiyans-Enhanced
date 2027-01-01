@@ -34,11 +34,12 @@
 | 13 | Installer polish, Linux / Steam Deck | ✅ Done |
 | 13b | Save protection for cheats, in-window panels (cheats, controls, save backups) | ✅ Done |
 | 14 | Testbench: a private test bench for the game (learned from the DQIX one) | ✅ Done |
-| 15 | Mods: add new content to the game (extend it, new characters, ...) | 🔶 In progress (files, new files, tables, texts, scripts, sprites and their frames, a transformation done; new playable characters open) |
+| 15 | Mods: add new content to the game (extend it, new characters, ...) | 🔶 In progress (files, new files, tables, texts, scripts, sprites and their frames, a transformation, a graphical editor done; new playable characters open) |
 | 16 | Snapshot system (save / load the whole game at any moment) | ✅ Done |
 
 ## Done
 
+- **Mod editor** (2027-01-01, step 15). *Game > Mod editor* (E in the list of mods; `dbzpack edit`) opens a page in the browser where sprites, faces and pictures are drawn, maps get people, talks, fights, doors and a ground of their own, and dialogue, battle values and scripts are changed. It is part of `dbzpack` (no dependencies), can only be reached from the same PC and with a key made at the start, and writes the small text files of [MODS.md](MODS.md) where they are enough. New on the way: the second picture of a map, its ground (where one can walk, shadow, damage, what lies before figures), can be read and written. Verified: all 470 sprites, 1467 pictures and 499 grounds changed, read back and put back; the scripts for new people on all 216 maps are taken by the game; talk, question, fight and door played in the game; all pages used in Chrome. Not verified: the editor on Linux, other browsers.
 - **Faster, and less work when nobody looks** (2027-01-01). The 3D and 2D drawing is shared out better between the cores, triangles only touch the columns they cover, and empty tiles are skipped: without a speed limit a fight runs about 20 to 30 % faster, also at 4x with HD text, on all cores and on two (memory and pictures compared with the version before: the same at every compared frame). Fast forward only puts together the pictures the screen can show. While the game is paused or a panel is open, its picture is not drawn again and again. Linux now keeps its helper threads too, instead of starting new ones for every frame (not run on Linux yet).
 - **Two mistakes of the original game put right** (2027-01-01). The four cards that weaken an enemy (Blunder, Bravado, Defocus, Inattention Card) asked for a sound that does not exist; now they play theirs. And for mods: an item that revives everybody was refused in the menu when only the fourth member had fallen, and used up when nobody had (the game itself has no such item). Verified by calling the game's own functions before and after the change.
 - **Golden aura and Super Saiyan 2** (2027-01-01, step 15, issue #8). The flames and the lightning are made from the player's own effect files when the mods are read. Super Saiyan 2 is reached from Super Saiyan: +180 %, three turns, 150 KI, an own hair style (upright spikes, one strand) that is only drawn in its palette, blue lightning. Verified in a fight with both releases (list, name, scene, values, looks, one aura at a time, end), with all of Goku's outfits, and with a snapshot made while he is transformed.
@@ -94,7 +95,7 @@
 ## In progress
 
 ### 15. Mods: new content for the game (rest)
-Done: everything in [MODS.md](MODS.md): whole and new files, tables, texts, scripts, pictures, sprites with their frames, faces. Open: **new playable characters** (the program knows its six fighters by number: hooks in the recompiled code), tools for the maps' extra data and the sounds. Mods never write into the save file directly; content a mod adds must leave a save loadable without the mod.
+Done: everything in [MODS.md](MODS.md): whole and new files, tables, texts, scripts, pictures, sprites with their frames, faces. Open: **new playable characters** (the program knows its six fighters by number: hooks in the recompiled code), a tool for the sounds, new frames in the editor. Mods never write into the save file directly; content a mod adds must leave a save loadable without the mod.
 
 ## Not verified yet
 - Faster drawing on Linux (the helper threads there are new) and on a real handheld.
@@ -119,5 +120,5 @@ Done: everything in [MODS.md](MODS.md): whole and new files, tables, texts, scri
 | `tools/ndsx`, `tools/armlift` | Rust tools: ROM extractor, ARM-to-C lifter |
 | `installer/` | Wizard, build driver, uninstaller, hidden launcher |
 | `scripts/build.bat` | Compiles the game |
-| `tools/dbzpack` | Rust tool for mods: pictures, sprites, texts, scripts and tables of the game to editable files and back |
+| `tools/dbzpack` | Rust tool for mods: the mod editor; pictures, sprites, texts, scripts and tables of the game to editable files and back |
 | `docs/` | Notes and this roadmap |

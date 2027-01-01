@@ -62,7 +62,7 @@ pub fn write(d: &[u8], a: &Anims) -> Result<Vec<u8>, String> {
     Ok([&d[..start(d)], &o].concat())
 }
 
-fn mark(m: &[u8; 3]) -> (u8, i32, i32) { (m[0] & 15, if m[0] & 0x20 != 0 { -(m[1] as i32) } else { m[1] as i32 }, if m[0] & 0x80 != 0 { -(m[2] as i32) } else { m[2] as i32 }) }
+pub fn mark(m: &[u8; 3]) -> (u8, i32, i32) { (m[0] & 15, if m[0] & 0x20 != 0 { -(m[1] as i32) } else { m[1] as i32 }, if m[0] & 0x80 != 0 { -(m[2] as i32) } else { m[2] as i32 }) }
 fn mark_of(id: u8, x: i32, y: i32) -> [u8; 3] { [id | (x < 0) as u8 * 0x20 | (y < 0) as u8 * 0x80, x.unsigned_abs() as u8, y.unsigned_abs() as u8] }
 
 pub fn to_text(a: &Anims) -> String {

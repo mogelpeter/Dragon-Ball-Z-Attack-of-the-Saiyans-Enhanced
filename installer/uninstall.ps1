@@ -19,7 +19,7 @@ if (Test-Path (Join-Path $game 'dbz.sav')) {
     if ($a -eq 'Cancel') { return }
     $keep = $a -eq 'Yes'
 }
-Get-Process dbz -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$game*" } | Stop-Process -Force
+Get-Process dbz, dbzpack -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$game*" } | Stop-Process -Force
 if ($keep) {
     $bk = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'DBZ-Enhanced-saves'; New-Item -ItemType Directory -Force -Path $bk | Out-Null
     foreach ($f in 'dbz.sav', 'settings.ini', 'controls.ini') { Copy-Item -LiteralPath (Join-Path $game $f) -Destination $bk -Force -ErrorAction SilentlyContinue }

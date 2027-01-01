@@ -4,6 +4,7 @@
 mod anim;
 mod bdat;
 mod chr;
+mod edit;
 mod imp;
 mod multi;
 mod png;
@@ -13,6 +14,9 @@ mod script;
 use std::{env, fs, path::{Path, PathBuf}, process::exit};
 
 const USAGE: &str = "dbzpack - pictures and texts of the game to PNG / text and back (for mods)
+
+  dbzpack edit [game folder]                          the mod editor: sprites, pictures, maps, people, texts, battle values and scripts
+                                                      in your browser (it runs on this PC only)
 
   dbzpack unpack <game file or folder> <out folder>   every dIMG / dIMP / dMAP picture to a PNG (folders keep their layout); files with
                                                       several pictures (.bst faces, .ima, .a) to a folder of PNGs, which pack takes too
@@ -517,6 +521,10 @@ fn main() {
                 Ok(msg) => println!("{out}: {msg}"),
                 Err(e) => die(e),
             }
+        }
+        ["edit", rest @ ..] => {
+            let browser = !rest.contains(&"--no-browser"); let folder = rest.iter().find(|a| !a.starts_with("--")).map(PathBuf::from);
+            if let Err(e) = edit::run(folder, browser) { die(e); }
         }
         ["frames", src, out] => match frames(Path::new(src), Path::new(out), sel) { Ok(m) => println!("{m}"), Err(e) => die(e) },
         ["frames-pack", txt, orig, out] => match frames_pack(Path::new(txt), Path::new(orig), Path::new(out)) { Ok(m) => println!("{m}"), Err(e) => die(e) },

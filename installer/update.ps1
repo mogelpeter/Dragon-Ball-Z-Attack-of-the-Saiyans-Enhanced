@@ -95,7 +95,7 @@ try {
                 else { Copy-Item -LiteralPath $s -Destination $d -Force }
             }
             foreach ($f in 'dbz.exe', 'SDL3.dll', 'version.txt') { Copy-Item -LiteralPath (Join-Path $sg $f) -Destination (Join-Path $game $f) -Force }
-            $s = Join-Path $sg 'dbzpack.exe'; if (Test-Path $s) { Copy-Item -LiteralPath $s -Destination (Join-Path $game 'dbzpack.exe') -Force }     # the picture tool for mods (older versions had none)
+            $s = Join-Path $sg 'dbzpack.exe'; if (Test-Path $s) { $t = Join-Path $game 'dbzpack.exe'; Remove-Item -Force "$t.old" -ErrorAction SilentlyContinue; try { Copy-Item -LiteralPath $s -Destination $t -Force } catch { Move-Item -LiteralPath $t -Destination "$t.old" -Force; Copy-Item -LiteralPath $s -Destination $t -Force } }     # the tool for mods (older versions had none); a running mod editor locks the file, but it can be renamed
             if (Test-Path $dataDir) { Remove-Item -Recurse -Force $dataDir }
             Move-Item -LiteralPath (Join-Path $sg 'data') -Destination $dataDir -Force
         } catch {

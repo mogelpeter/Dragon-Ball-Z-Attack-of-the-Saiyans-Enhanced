@@ -4,6 +4,29 @@ A mod changes or adds files of the game (pictures, sprites, texts, battle data, 
 whole files, or only what is different: single cells of the battle tables, single texts, single functions of a script. Turn mods on and off in
 **Game > Mods...** (Shift+F4). Changes take effect after a restart (the window offers it), because the game reads many files only once.
 
+## The mod editor
+
+**Game > Mod editor** (or **E** in the list of mods, Shift+F4) opens the editor in your browser. It makes the files described in this guide for
+you, so you need no other tool and no knowledge of the formats. Make a mod, pick what you want to change, save, and start the game again.
+
+| Page | What you can do there |
+|---|---|
+| Sprites | Draw on any frame of a character, an enemy or a thing, play its animations, change its colours, load a picture from another program, save it as a new sprite |
+| Pictures | Faces (put together from body, clothes, mouth, eyes and hair), pictures of the story and the attacks, titles, backgrounds of fights |
+| Maps | Put new people with a talk, a question or a fight on a map, add doors to other maps, paint the picture, paint the ground: where one can walk, shadow, what hurts, what lies before the figures |
+| Dialogue | Search in all texts of the game and change them, with a view of the message box |
+| Battle values | Enemies, bosses, items, skills and prices as a table; also relative, such as `*2` |
+| Scripts | The game's functions as text, and your changes to them, for everything else ([Scripts](#scripts)) |
+
+- The editor works with the files the installer made from your ROM and writes only into your mod's folder. It runs on your PC only: the page is not
+  on the internet, nothing is sent anywhere, and it ends by itself a minute after you close the page.
+- It can be started by hand, too: `dbzpack edit` in the game folder, or `dbzpack edit <game folder>`. With `--no-browser` it only prints the address.
+- Texts, battle values, people, doors and plain changes of colours become small text files without anything of the game. Drawings (`data/`) are whole files
+  of the game with your changes, and a changed function in `scripts/` holds the game's own function: think of that before you share them.
+- People and doors: six new people and eight doors for a map. They are there in every chapter. `editor/people.tsv` is the editor's list,
+  `scripts/editor-people.txt` is made from it. When two mods put people on the same map, they can take each other's place. Losing a fight ends the game as everywhere.
+- Not in the editor: animations with new frames or pieces ([dbzpack frames](#sprites-chr)), attacks of enemies, transformations, sounds, bigger maps.
+
 ## Where mods go
 
 ```
@@ -86,7 +109,8 @@ row	hp	exp
 
 - A cell is a number, or a change of the number that is there: `*2`, `*1.25`, `/2`, `+=5`, `-=5`. Times and divided by leave 0 and negative numbers
   alone (0 often means "none") and never make a 0; results stay inside what the column can hold.
-- The row `*` means all rows; an empty cell in it changes nothing. It works on the numbers as the lines above and the mods before left them.
+- An empty cell changes nothing; `""` in a text column empties the text.
+- The row `*` means all rows. It works on the numbers as the lines above and the mods before left them.
 - The row after the last one is new and starts as a copy of the last row. New enemies need a `file` that begins with `ene` and has at most 15 letters.
 - The file is used for every language. Texts: a column `text` for all languages, or `en`, `us`, `fr`, `gr`, `it`, `sp` for one each. In
   `tables/EN/<table>.tsv` it is only for that language.
@@ -388,6 +412,6 @@ changes are translated to the game's own script code by `src/core/modscript.c`, 
 ## Not yet
 
 - **New playable characters:** the game's program knows its six fighters by number; tables and scripts alone cannot add a seventh.
-- **Other formats** (the maps' extra data, sounds) have no unpack tool yet: replace them as whole files.
+- **Other formats** (sounds, the extra lists some maps have) have no unpack tool yet: replace them as whole files.
 - **Changed program code** (`arm9.bin` / `arm7.bin`): the program is recompiled to C when the game is built, so a mod cannot replace it. Patches for
   the whole ROM (`.xdelta`, `.ips`) that change the program do not work either; what they change in files can be made as a mod.

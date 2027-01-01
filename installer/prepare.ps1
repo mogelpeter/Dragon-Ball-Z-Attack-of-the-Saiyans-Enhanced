@@ -212,7 +212,7 @@ if (-not (Test-Path 'build\dbz.exe')) { throw 'The game program was not built (S
 Write-Output '== Putting the game folder together'
 $game = Join-Path $Dest 'game'; New-Item -ItemType Directory -Force -Path $game | Out-Null
 Copy-Item 'build\dbz.exe', 'build\SDL3.dll' -Destination $game -Force
-if (Test-Path 'build\dbzpack.exe') { Copy-Item 'build\dbzpack.exe' -Destination $game -Force }     # the picture tool for mods
+if (Test-Path 'build\dbzpack.exe') { $t = Join-Path $game 'dbzpack.exe'; Remove-Item -Force "$t.old" -ErrorAction SilentlyContinue; try { Copy-Item 'build\dbzpack.exe' -Destination $t -Force } catch { Move-Item -LiteralPath $t -Destination "$t.old" -Force; Copy-Item 'build\dbzpack.exe' -Destination $t -Force } }     # the tool for mods; a running mod editor locks the file, but it can be renamed
 $data = Join-Path $game 'data'
 if (Test-Path $data) { Remove-Item -Recurse -Force $data }
 if (Test-Path (Join-Path $Dest '.git')) {                       # a development checkout keeps its build and extracted files

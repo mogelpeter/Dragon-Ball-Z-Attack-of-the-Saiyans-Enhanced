@@ -300,6 +300,23 @@ static int upd_spawn(const char *mode, int wait_for_exit) {
     SDL_Process *p = SDL_CreateProcessWithProperties(pr); SDL_DestroyProperties(pr);
     if (!p) return 0; SDL_DestroyProcess(p); return 1;
 }
+/* the mod editor is a program of its own next to the game (tools/dbzpack, docs/MODS.md); it opens its page in the browser and ends by itself */
+static void mod_editor(void) {
+    char exe[800], dir[700]; snprintf(dir, sizeof dir, "%s", base); { size_t n = strlen(dir); while (n > 1 && (dir[n - 1] == '/' || dir[n - 1] == '\\')) dir[--n] = 0; }
+#ifdef _WIN32
+    snprintf(exe, sizeof exe, "%sdbzpack.exe", base);
+#else
+    snprintf(exe, sizeof exe, "%sdbzpack", base);
+#endif
+    if (!exists(exe)) { menu_message(win, "Mod editor", "The editor (dbzpack) is not in the game folder. Run the installer again to get it."); return; }
+    const char *args[] = { exe, "edit", dir, NULL };
+    SDL_PropertiesID pr = SDL_CreateProperties();
+    SDL_SetPointerProperty(pr, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void *)args);
+    SDL_SetBooleanProperty(pr, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
+    SDL_Process *p = SDL_CreateProcessWithProperties(pr); SDL_DestroyProperties(pr);
+    if (!p) { menu_message(win, "Mod editor", "The editor could not be started."); return; }
+    SDL_DestroyProcess(p); toast("Mod editor", "It opens in your browser.");
+}
 static void upd_run(void) {
     char sp[800]; snprintf(sp, sizeof sp, "%s../update", base); SDL_CreateDirectory(sp); snprintf(sp, sizeof sp, "%s../update/status.txt", base); SDL_RemovePath(sp);
     if (!upd_spawn("stage", 0)) { menu_message(win, "Update", "The updater could not be started. The download page is opened instead."); menu_open_path(REPO_URL "/releases/latest"); return; }
@@ -544,6 +561,7 @@ static void md_key(SDL_Scancode sc) {
     case SDL_SCANCODE_DOWN: if (md_sel + 1 < g_nmods) md_sel++; break;
     case SDL_SCANCODE_RETURN: case SDL_SCANCODE_SPACE: case SDL_SCANCODE_KP_ENTER: if (g_nmods && g_mods[md_sel].ok) md_toggle(md_sel); break;
     case SDL_SCANCODE_O: SDL_CreateDirectory(md_dir); menu_open_path(md_dir); break;
+    case SDL_SCANCODE_E: mod_editor(); break;
     case SDL_SCANCODE_ESCAPE: md_close(); break;
     case SDL_SCANCODE_F4: md_close(); break;
     default: break;
@@ -553,7 +571,7 @@ static void md_draw(void) {
     static UiRow rows[MODS_MAX]; static char lab[MODS_MAX][140], rt[MODS_MAX][60];
     char info[64]; snprintf(info, sizeof info, "%d loaded", rt_mods_active());
     if (!g_nmods) { static UiRow r = { "No mods yet. Put a mod's folder into the mods folder (O opens it) and restart.", NULL, 0, -1, 0, 1, 0, 0 };
-        ui_list("Mods", info, &r, 1, 0, &md_top, "A mod is a folder with a mod.ini and its files (docs/MODS.md in the project folder says how to make one). Your ROM is never changed.", "O: open the mods folder    Esc / B: close"); return; }
+        ui_list("Mods", info, &r, 1, 0, &md_top, "A mod is a folder with a mod.ini and its files (docs/MODS.md in the project folder says how to make one). Your ROM is never changed.", "E: mod editor    O: open the mods folder    Esc / B: close"); return; }
     for (int i = 0; i < g_nmods; i++) {
         ModInfo *m = &g_mods[i];
         snprintf(lab[i], sizeof lab[0], "%s%s%s", m->name, m->version[0] ? "  " : "", m->version);
@@ -571,7 +589,7 @@ static void md_draw(void) {
     if (m->lost) n += snprintf(note + n, sizeof note - n, "  %d of its files are changed by a mod later in the load order too (that one wins).", m->lost);
     if (m->nnew) n += snprintf(note + n, sizeof note - n, "  %d of its files %s new to the game.", m->nnew, m->nnew == 1 ? "is" : "are");
     if (m->ncells) n += snprintf(note + n, sizeof note - n, "  %d changes in tables, texts, scripts and sprites.", m->ncells);
-    ui_list("Mods", info, rows, g_nmods, md_sel, &md_top, note, "Enter / A: on / off    O: open the mods folder    Esc / B: close");
+    ui_list("Mods", info, rows, g_nmods, md_sel, &md_top, note, "Enter / A: on / off    E: mod editor    O: open the folder    Esc / B: close");
 }
 /* ---- Snapshots (save states, snapshot.h): <game>/snapshots/<save name>/slot1..8, auto1..3 and undo .dbzs. Taken and loaded between two frames,
    never while the game is writing its save (they wait for it). A snapshot never changes the save file; the game saves into it as it is now. ---- */
@@ -723,6 +741,7 @@ static void handle(int id) {
     case MI_UPD_AUTO: g_set.update_check = !g_set.update_check; break;
     case MI_CHEATS: ch_open = !ch_open; if (ch_open) { ed_open = 0; bk_open = 0; md_open = 0; sn_open = 0; ch_refilter(); } break;
     case MI_MODS: if (md_open) md_close(); else { md_open = 1; ed_open = 0; ch_open = 0; bk_open = 0; sn_open = 0; if (md_sel >= g_nmods) md_sel = 0; } break;
+    case MI_MODEDIT: mod_editor(); break;
     case MI_BACKUPS: bk_open = !bk_open; if (bk_open) { ed_open = 0; ch_open = 0; md_open = 0; sn_open = 0; rt_eeprom_flush_now(); bk_scan(); } break;
     case MI_SNAPS: sn_open = !sn_open; if (sn_open) { ed_open = 0; ch_open = 0; md_open = 0; bk_open = 0; sn_scan(); if (sn_sel >= SN_N) sn_sel = 0; } break;
     case MI_SNAP_SAVE: sn_take(g_set.snap_slot - 1, 0); break;
