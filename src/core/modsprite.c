@@ -123,7 +123,8 @@ static uint8_t *reorder(const uint8_t *d, size_t n, const int *list, int nl, siz
         }
         for (int i = 0; i < nl; i++) {
             if ((uint32_t)list[i] >= count) goto bad;
-            size_t p = 4 + (size_t)rd16(a + 4 + 2 * list[i]), from = p, to = b.n; if (pass) { if (b.bad || to - base - 4 > 0xFFFF) goto bad; wr16(b.d + base + 4 + 2 * (size_t)i, (uint32_t)(to - base - 4)); }
+            size_t p = 4 + (size_t)rd16(a + 4 + 2 * list[i]), from = p, to = b.n; if (from & 1) goto bad;      /* (frames start at even places: the copy is walked through the same way) */
+            if (pass) { if (b.bad || to - base - 4 > 0xFFFF) goto bad; wr16(b.d + base + 4 + 2 * (size_t)i, (uint32_t)(to - base - 4)); }
             for (int all = 0; ; all = 1) {                                   /* the length of it, its tiles */
                 if (p >= an) goto bad;
                 uint32_t k = a[p++]; if (!k) { (void)all; break; }
@@ -138,8 +139,9 @@ static uint8_t *reorder(const uint8_t *d, size_t n, const int *list, int nl, siz
             if (!pass) continue;
             add(&b, a + from, p - from); add(&b, (const uint8_t *)"", 1); if ((b.n - base) & 1) add(&b, (const uint8_t *)"", 1);
             if (b.bad) goto bad;
-            for (size_t q = to; b.d[q]; ) {                                  /* the numbers of the tiles that are left */
+            for (size_t q = to; q + 4 < b.n && b.d[q]; ) {                                  /* the numbers of the tiles that are left */
                 uint32_t k = b.d[q]; int wide = k == 16; size_t sz = wide ? 6 : 4; if (wide) k = b.d[q + 3]; q += wide ? 4 : 2;
+                if (q + k * sz >= b.n) goto bad;
                 for (; k; k--, q += sz) {
                     uint8_t *s = b.d + q; uint32_t t = wide ? rd16(s + 4) & 0xFFF : s[2] | (s[3] & 1u) << 8, v = t < nt ? map[t] : 0;
                     if (wide) wr16(s + 4, v | (rd16(s + 4) & 0xF000)); else { s[2] = (uint8_t)v; s[3] = (uint8_t)((s[3] & 0xFE) | v >> 8); }
