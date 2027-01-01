@@ -4,6 +4,7 @@
 mod anim;
 mod bdat;
 mod chr;
+mod diff;
 mod edit;
 mod imp;
 mod multi;

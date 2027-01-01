@@ -1,0 +1,50 @@
+name: Share a mod
+description: You made something with the mod editor or by hand and want to show it, or have it added to the game
+title: "Mod: "
+labels: ["mod"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        In the game: **Shift+F4**, choose your mod, press **S**. That packs it into `shared/<your mod>.zip`. Drag that file into the field below.
+        You can also post it in the support channel on [Discord](https://discord.gg/Vb48qwrg9B).
+  - type: textarea
+    id: what
+    attributes:
+      label: What does it do?
+      description: A few words, and where to find it in the game. Pictures help.
+    validations:
+      required: true
+  - type: textarea
+    id: file
+    attributes:
+      label: The mod (.zip)
+      description: Drag the file in here. No ROM, no built game.
+    validations:
+      required: true
+  - type: dropdown
+    id: release
+    attributes:
+      label: Made and tried with
+      options:
+        - Europe
+        - USA
+        - Both
+    validations:
+      required: true
+  - type: dropdown
+    id: include
+    attributes:
+      label: May it be added to the game?
+      options:
+        - Yes, it may come with the game (GPL-3.0-or-later, with my name in the credits)
+        - No, I only want to show it
+    validations:
+      required: true
+  - type: checkboxes
+    id: own
+    attributes:
+      label: Your own work
+      options:
+        - label: I made the drawings, texts and scripts in it myself, and nothing in it is copied from a game, an anime or another person's mod.
+          required: true

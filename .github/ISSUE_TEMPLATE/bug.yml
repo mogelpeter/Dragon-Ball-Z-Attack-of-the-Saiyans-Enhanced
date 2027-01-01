@@ -1,0 +1,24 @@
+name: Report a bug
+description: Something looks wrong, sounds wrong or does not work
+title: "Bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        In the game, **F10** makes one `.zip` with everything needed to find the problem. Drag it into the last field. It holds your save, but not your name and not the ROM.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: repeat
+    attributes:
+      label: How can it be repeated?
+  - type: textarea
+    id: file
+    attributes:
+      label: The report from F10 (.zip) and pictures
+      description: If the setup failed, the report of the setup window instead.

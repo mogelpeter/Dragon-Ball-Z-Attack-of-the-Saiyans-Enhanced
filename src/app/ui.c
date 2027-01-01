@@ -243,7 +243,6 @@ static void draw_list(void) {
         float np = px * 0.82f; char ln[8][200]; int nl = wrap_lines(L.note, pw - 4 * pad, np, ln, 5);
         fill(x0 + pad, ny, pw - 2 * pad, g.note_h - pad / 2, C_BTN, 255);
         for (int k = 0; k < nl; k++) text(x0 + 2 * pad, ny + pad / 4 + k * (int)(np * 1.3f), np, C_DIM, ln[k]);
-        ny += g.note_h;
     }
     /* the key help */
     fill(x0 + pad, y0 + ph - g.foot, pw - 2 * pad, line, C_LINE, 255);

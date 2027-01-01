@@ -7,8 +7,7 @@
 
 Cheat *g_cheats; int g_ncheats;
 static int ci_has(const char *h, const char *n) { size_t l = strlen(n); for (; *h; h++) { size_t k = 0; while (k < l && h[k] && (h[k] | 32) == (n[k] | 32)) k++; if (k == l) return 1; } return 0; }
-static char ini[700], title[160];
-const char *cheats_title(void) { return title; }
+static char ini[700];
 
 static uint32_t rd_u32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 static char *dup_clean(const char *s) {                       /* collapses whitespace and line breaks */
@@ -18,7 +17,7 @@ static char *dup_clean(const char *s) {                       /* collapses white
 }
 static void free_all(void) {
     for (int i = 0; i < g_ncheats; i++) { free(g_cheats[i].name); free(g_cheats[i].note); free(g_cheats[i].words); }
-    free(g_cheats); g_cheats = NULL; g_ncheats = 0; title[0] = 0;
+    free(g_cheats); g_cheats = NULL; g_ncheats = 0;
 }
 static Cheat *add(void) { g_cheats = realloc(g_cheats, sizeof(Cheat) * (g_ncheats + 1)); Cheat *c = &g_cheats[g_ncheats++]; memset(c, 0, sizeof *c); c->parent = -1; c->hook = -1; return c; }
 
@@ -53,7 +52,7 @@ static void load_db(const char *game, uint32_t crc) {
     size_t p = 0;
 /* bounded: the text must end inside the buffer, otherwise the entry is cut off at the end of the data */
 #define CSTR(align) ({ const char *s = (const char *)d + p; const void *z = p < sz ? memchr(s, 0, sz - p) : NULL; if (!z) { p = sz; s = ""; } else { p += (const char *)z - s + 1; if (align) p = (p + 3) & ~(size_t)3; } s; })
-    char *t = dup_clean(CSTR(1)); snprintf(title, sizeof title, "%s", t); free(t);
+    (void)CSTR(1);                                                /* the game's title */
     if (p + 36 > sz) return;
     int items = d[p] | d[p + 1] << 8; p += 4 + 32;
     int folder = -1, left = 0, skip_left = 0;                     /* skip_left: children of a folder that is left out */
@@ -102,7 +101,6 @@ void cheats_toggle(int i) {
     ini_save();
 }
 int cheats_active(void) { int n = 0; for (int i = 0; i < g_ncheats; i++) n += g_cheats[i].on; return n; }
-int cheats_writing(void) { for (int i = 0; i < g_ncheats; i++) if (g_cheats[i].on && !g_cheats[i].folder && g_cheats[i].hook != 2) return 1; return 0; }
 
 /* ---- Action Replay executor: main RAM only (0x02000000 mirrored), data codes ---- */
 static int in_ram(uint32_t a) { return (a >> 24) == 2; }

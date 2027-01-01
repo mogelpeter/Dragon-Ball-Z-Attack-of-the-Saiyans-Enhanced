@@ -52,7 +52,6 @@ void rt_eeprom_flush(void);              /* saves to disk once the game has fini
 void rt_eeprom_flush_now(void);          /* the same, also while the game is writing (on exit) */
 void rt_eeprom_frame(void);              /* once per frame (counts the frames since the game last wrote its save) */
 unsigned rt_eeprom_idle_frames(void);
-const uint8_t *rt_eeprom_image(void);    /* the 64 KiB EEPROM */
 int rt_save_block_state(const uint8_t *block);   /* one 0x800 block of the game's save: 0 empty, 1 valid, -1 broken */
 int rt_save_broken_files(const uint8_t *img);    /* bit n: save file n has copies but none of them is valid */
 int rt_save_valid_files(const uint8_t *img);     /* save files with a valid copy (0..2) */

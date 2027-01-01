@@ -65,7 +65,6 @@ They are put into the mods folder once, turned off. They are also small examples
 | Generous bosses | Bosses give three times the zeni and AP and half as much EXP again | tables |
 | Majin Buu | A new boss: from level 20 on the turtle at Kame House asks whether you want to face him | a sprite, tables, a script |
 | Super Saiyan | Goku gets a second transformation next to Kaio-ken (his Kaio-ken must have level 5): stronger, three turns, 120 KI, golden hair and aura. With the Spirit Bomb at level 3 he can go on from there to Super Saiyan 2: stronger again, 150 KI, upright spikes, blue lightning | a form, sprites, tables, a script |
-| Androids and Cell | A new story in six chapters for after the game: outside Kame House waits Trunks, from the first two androids to the Cell Games. Goku is a Super Saiyan from its first chapter on, Gohan learns it in the fifth and goes beyond it in the last. Turns *Super Saiyan* on, too | sprites, forms, tables, new scripts |
 | Dream fights | The turtle offers fights for a strong party: Broly, two Saiyans at once, the Great Ape, Pilaf's gang, and a machine that is in the game's files but in no fight | a sprite, tables, a script |
 
 Losing one of the turtle's fights ends the game as any lost fight does, so save before. *Majin Buu* and *Dream fights* both speak through the turtle.
@@ -183,7 +182,7 @@ before main:
   arguments, is refused with the line number.
 - A script of a map can have 32 KB, a script of a fight (`script/bat/`) 8 KB; the game has no more memory for them.
 - `System.SetFlag(n, 1)` and `System.GetFlag(n)` remember things in the save. The game leaves 2700 to 2999 (yes or no) and 3700 to 3800 (numbers up to 255) free; 2700 to 2726 and
-  3700 to 3706 belong to *Androids and Cell*.
+  3700 to 3706 are kept for a story mod that is being made.
 - `Pty.CheckBtlMember2(n)` gives the place of a fighter in the group (1 to 3 in front, 4 to 8 behind, 0 = not in it), so a script can put the group back with `Pty.SetPartyMember`.
 - A script mod can change the story's progress, and that is saved. Try it with a copy of your save.
 
@@ -258,7 +257,7 @@ The second form stands in the same place of the list while he is in the first, a
 Another hair style: draw it as a `picture` in `sprites/` and `put` it with `palette 3`, then only the form with this palette has it.
 
 The rest is made as for other mods: line 7 of `tables/skill_goku.tsv` (`skill_gohan` ... for the others; name, KI, `efftype` 7, values in per cent, turns) and the scene, a new script
-`script/bat/blast/goku/goku103.sb`. The mod *Super Saiyan* that comes with the game is a complete example, *Androids and Cell* does it for Gohan. Without the mod a save goes on as usual.
+`script/bat/blast/goku/goku103.sb`. The mod *Super Saiyan* that comes with the game is a complete example. Without the mod a save goes on as usual.
 
 ### New clothes
 
@@ -405,6 +404,17 @@ dbzpack bdat-pack battle-EN data/data/btl/bdat/EN/bdat.bin mods/my-mod/data/btl/
 - The whole file must stay within 128 KiB (the game's buffer for it; the English file is 101 KiB): `bdat-pack` refuses a bigger one.
 - Spreadsheets: save as *Text (tab-separated)*; UTF-8 or Windows-1252 both work, quoted cells (`"..."`) are read.
 - Each language has its own `bdat.bin` (`EN`, `FR`, `GR`, `IT`, `SP`, the USA release `US`): change the one of the language you play.
+
+## Sharing a mod
+
+**Shift+F4**, choose the mod, **S**: the game packs it into `shared/<folder>.zip` and asks where to post it: the support channel on
+[Discord](https://discord.gg/Vb48qwrg9B), the [form on GitHub](https://github.com/mogelpeter/Dragon-Ball-Z-Attack-of-the-Saiyans-Enhanced/issues/new?template=share-a-mod.yml), or nowhere. Nothing is sent by itself. If you want, it can become part of the game, with your name in the credits.
+
+- Only what the game or the editor reads goes in, and a readme, credits, license or changelog (`.txt`, `.md`) beside `mod.ini`. Lines in `texts/` and cells in
+  `tables/` that are just like the game's are taken out. Links and hidden files stay out.
+- Of a changed file of the game only your changes are packed: `data/<path>.diff`. The game and the mod editor put them together with the player's own
+  original, so such a mod works on the same release (Europe or USA) only. A whole file with the same name beside it wins.
+- Share only drawings, texts and ideas of your own.
 
 ## Rules
 

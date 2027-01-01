@@ -39,4 +39,10 @@ void rt_mods_overlay(uint32_t addr, uint8_t *buf, uint32_t len);
 const uint8_t *rt_mods_rom_tables(void);      /* the ROM header's 16 bytes at 0x40 (places of the file tables), when RAM holds the changed ones of mods with new files; else NULL */
 void rt_mods_after_load(void);  /* a snapshot was loaded: the game in it goes on with the file tables of this run (it may come from a run with other new files) */
 int rt_mods_active(void);       /* mods loaded in this run */
+/* What of a mod's file data/<rel> can be shared. Nothing of the game goes out: of a changed game file only the changes (moddiff.h, *out, to be
+   freed; the name gets ".diff" behind it). *own: how many bytes of the file are not the game's. */
+enum { SHARE_NO, SHARE_WHOLE, SHARE_DIFF, SHARE_SAME };      /* not a file of this kind; new, as it is; *out; just like the game's (not needed) */
+int rt_mods_share(const char *rel, const uint8_t *data, size_t size, uint8_t **out, size_t *n, size_t *own);
+/* A text file of a mod (rel: "texts/EN.txt", "tables/skill.tsv", ...) without the lines and cells that are just like the game's. To be freed. */
+char *rt_mods_share_text(const char *rel, const char *text, size_t n);
 uint32_t rt_mods_fingerprint(void);   /* 0 without mods, else a hash of what the mods change (snapshots made with other mods are told apart) */

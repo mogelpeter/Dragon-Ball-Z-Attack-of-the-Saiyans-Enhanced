@@ -10,13 +10,14 @@ NEVER in a release: dbz.exe / dbz, boot.exe, any .dll, a ROM, extracted game fil
 game. The recompiled game program contains the game's own code (it is derived from the player's ROM), so it exists only on the player's PC: the
 installer builds it there. The lint below refuses a zip that contains anything of that kind.
 
-The release notes are made from what changed since the last release: the commit messages, the "Done" part of docs/ROADMAP.md and its "Not verified
-yet" list. --notes "text" adds a line of your own at the top.
+The release notes hold only what is new: the block "## Not released yet" of docs/CHANGELOG.md (written for players, a few lines; it gets the version's
+number with the release), a link to the older changes and how to install. --notes "text" adds a line of your own at the top.
 
 The version (file VERSION) is the version of the last release. Every release takes the next one (0.2.0 -> 0.2.1 ...; --minor / --major count the
 other places); the very first release takes the number in VERSION as it is.
 """
 import argparse
+import datetime
 import hashlib
 import json
 import os
@@ -34,6 +35,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST = os.path.join(ROOT, "dist")
 REPO = "mogelpeter/Dragon-Ball-Z-Attack-of-the-Saiyans-Enhanced"
 TITLE = "Dragon Ball Z - Attack of the Saiyans Enhanced"
+DISCORD = "https://discord.gg/Vb48qwrg9B"
 
 # (path in the repo; a folder takes every tracked file in it) -> the same path in the zip
 INCLUDE = ["Install.bat", "Install.sh", "Update.bat", "Update.sh", "LICENSE", "NOTICE", "VERSION", "README.md", "Cargo.toml", "Cargo.lock", ".gitattributes",
@@ -231,55 +233,58 @@ def previous_tag():
     return max(tags, key=key) if tags else None
 
 
-def roadmap_part(heading):
-    """the text of a '## heading' block of docs/ROADMAP.md"""
-    with open(os.path.join(ROOT, "docs", "ROADMAP.md"), encoding="utf-8") as f:
+CHANGELOG = os.path.join(ROOT, "docs", "CHANGELOG.md")
+NEXT = "Not released yet"
+MAX_NOTES = 4000        # notes are for reading: only what is new, everything older is behind a link
+
+
+def news(version):
+    """the changelog's block for what comes next, or for this version when it has its heading already"""
+    with open(CHANGELOG, encoding="utf-8") as f:
         text = f.read().replace("\r\n", "\n")
-    m = re.search(r"^## %s\n(.*?)(?=^## |\Z)" % re.escape(heading), text, re.M | re.S)
-    return m.group(1).strip() if m else ""
+    for heading in (re.escape(NEXT), re.escape(version) + r" \(.*?\)"):
+        m = re.search(r"^## %s\n(.*?)(?=^## |\Z)" % heading, text, re.M | re.S)
+        if m and m.group(1).strip():
+            return re.sub(r"\]\((?!https?:)([^)]+)\)", r"](https://github.com/%s/blob/main/docs/\1)" % REPO, m.group(1).strip())
+    return ""
 
 
-def make_notes(version, extra, digest=None):
+def name_news(version):
+    """the block for what comes next gets the version's number and today's date"""
+    with open(CHANGELOG, encoding="utf-8", newline="") as f:
+        text = f.read()
+    new = re.sub(r"^## %s(?=\r?$)" % re.escape(NEXT), "## %s (%s)" % (version, datetime.date.today().isoformat()), text, count=1, flags=re.M)
+    if new != text:
+        with open(CHANGELOG, "w", encoding="utf-8", newline="") as f:
+            f.write(new)
+
+
+def make_notes(version, extra, digest=None, scanned=False):
     run("git", "fetch", "origin", "--tags", "--quiet")
     prev = previous_tag()
-    rng = (prev + "..HEAD") if prev else "HEAD"
-    log = run("git", "log", rng, "--format=%x1e%s%n%b")
-    commits = []
-    for c in log.split("\x1e"):
-        keep = [l for l in c.strip().splitlines() if l.strip()]
-        if keep and not re.match(r"Release v\d", keep[0]):
-            commits.append(keep)
-    lines = []
-    if extra:
-        lines += [extra, ""]
-    lines += ["## What is new in %s" % version, ""]
-    if commits:
-        for c in commits:
-            lines.append("- **" + c[0] + "**")
-            lines += ["  " + l for l in c[1:]]
-        lines.append("")
-    else:
-        lines += ["- (no commits since %s)" % prev, ""]
-    done = roadmap_part("Done")
-    if done:
-        lines += ["## What the game can do now", "", done, ""]
-    nv = roadmap_part("Not verified yet")
-    if nv:
-        lines += ["## Not verified yet (known limits)", "", nv, ""]
-    lines += ["## License", "", "GNU General Public License v3 or later: [LICENSE](https://github.com/%s/blob/main/LICENSE), game and trademark notice in [NOTICE](https://github.com/%s/blob/main/NOTICE)." % (REPO, REPO), ""]
-    lines += ["## Install", "",
-              "**This download contains no game and no game program**: only the source of the project. You need your own copy (a `.nds` file) of "
-              "*%s* (Europe or USA). The installer builds the game on your PC from your ROM." % "Dragon Ball Z: Attack of the Saiyans",
-              "",
-              "Download `release-%s.zip` from the Assets below (not *Source code (zip)*), extract it, then on Windows double-click `Install.bat`; on Linux / Steam Deck run `./Install.sh \"/path/to/your.nds\"`. "
-              "Installing again over an older version rebuilds the game; your settings and saves stay." % version, ""]
-    if digest:
-        lines += ["## Check the download", "",
-                  "SHA-256 of `release-%s.zip`: `%s`" % (version, digest),
-                  "In PowerShell: `(Get-FileHash .\\release-%s.zip).Hash`." % version + (" The zip was scanned with Windows Defender before it was published." if SCANNED else ""), ""]
+    web = "https://github.com/%s" % REPO
+    what = news(version)
+    if not what:
+        sys.exit("docs/CHANGELOG.md has nothing under '## %s': write there in a few lines what is new for players." % NEXT)
+    lines = [extra, ""] if extra else []
+    lines += ["## What is new", "", what, ""]
+    older = "[Changelog](%s/blob/main/docs/CHANGELOG.md)" % web
     if prev:
-        lines.append("All changes since %s: https://github.com/%s/compare/%s...v%s" % (prev, REPO, prev, version))
-    return "\n".join(lines).strip() + "\n"
+        older += " | [every change since %s](%s/compare/%s...v%s)" % (prev, web, prev, version)
+    lines += ["**Older versions:** " + older, ""]
+    lines += ["## Install", "",
+              "Download **`release-%s.zip`** below (not *Source code*), extract it, then double-click `Install.bat` (Windows) or run `./Install.sh \"your.nds\"` (Linux / Steam Deck). "
+              "Already installed? The game offers the update by itself; saves and settings stay. [More](%s#install)" % (version, web), "",
+              "The game is not included: you need a `.nds` file of your own cartridge (Europe or USA).", ""]
+    lines += ["## Made something yourself?", "",
+              "Mods, sprites, maps or dialogue: post them in the support channel on [Discord](%s) or with the [form on GitHub](%s/issues/new?template=share-a-mod.yml). "
+              "If you like, they become part of the game." % (DISCORD, web), ""]
+    if digest:
+        lines += ["<sub>SHA-256 of `release-%s.zip`: `%s`%s</sub>" % (version, digest, ", scanned with Windows Defender" if SCANNED or scanned else "")]
+    notes = "\n".join(lines).strip() + "\n"
+    if len(notes) > MAX_NOTES:
+        sys.exit("The release notes have %d characters (at most %d): shorten the block in docs/CHANGELOG.md." % (len(notes), MAX_NOTES))
+    return notes
 
 
 def token():
@@ -347,12 +352,14 @@ def main():
         version = bump(current, "major" if a.major else "minor" if a.minor else "patch")
     while "v" + version in tags:
         version = bump(version, "patch")
+    make_notes(version, a.notes, digest="0" * 64, scanned=True)            # (stops here when the changelog has nothing new or too much)
     if version != current:
         with open(os.path.join(ROOT, "VERSION"), "w", encoding="ascii", newline="") as f:
             f.write(version + "\n")
         _bump_front(version)
+    name_news(version)
     zip_path = build_zip(version)
-    run("git", "add", "VERSION", "src/app/front.c")
+    run("git", "add", "VERSION", "src/app/front.c", "docs/CHANGELOG.md")
     if run("git", "status", "--porcelain"):
         env = dict(os.environ, ROADMAP_OK="1")
         r = subprocess.run(["git", "commit", "-m", "Release v%s" % version], cwd=ROOT, env=env, capture_output=True, text=True)

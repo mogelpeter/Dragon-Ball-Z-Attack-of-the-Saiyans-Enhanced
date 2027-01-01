@@ -467,7 +467,6 @@ static const BuiltinFile builtin_mods[] = {
       "146\tThe legendary transformation: raises all powers far beyond Kaio-ken.\n"
       "147\tSuper Saiyan 2\n"
       "148\tBeyond a Super Saiyan: raises all powers even further.\n" },
-#include "builtin_androids.h"
 };
 /* Files as an earlier version gave them (FNV-1a of the text): a player who has not changed one gets the new one. */
 static const struct { const char *folder, *path; uint32_t hash; } builtin_old[] = {

@@ -65,6 +65,8 @@ fn colour(l: &str, pals: usize) -> Option<(usize, usize, [u8; 3])> {
     let w: Vec<&str> = l.split('#').next()?.split_whitespace().collect(); if w.len() != 4 || !matches!(w[0], "colour" | "color") || w[2] != "=" { return None; }
     let (p, i) = w[1].split_once(':').unwrap_or(("0", w[1])); let (p, i) = (p.parse().ok()?, i.parse().ok()?); if p < pals && (1..16).contains(&i) { Some((p, i, unhex(w[3]).ok()?)) } else { None }
 }
+/// beside a mod's file: only its changes, as a shared mod has them
+fn diff_of(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(".diff"); s.into() }
 fn flat(p: &str) -> String { p.replace('/', "-") }
 
 struct Req { q: BTreeMap<String, String>, body: Vec<u8> }
@@ -82,7 +84,8 @@ impl Ed {
     /// the game's file, and the mod's own instead of it if it has one
     fn file(&self, r: &Req) -> Res<(Option<Vec<u8>>, Option<Vec<u8>>, PathBuf)> {
         let p = good(r.s("path")?)?; let own = self.mod_dir(r)?.join("data").join(p); let g = self.data.join(p);
-        Ok((if g.is_file() { Some(read(&g)?) } else { None }, if own.is_file() { Some(read(&own)?) } else { None }, own))
+        let d = diff_of(&own); let mine = if own.is_file() { Some(read(&own)?) } else if d.is_file() { let c = read(&d)?; Some(crate::diff::apply(&c, &read(&self.data.join(good(crate::diff::base(&c)?)?))?)?) } else { None };
+        Ok((if g.is_file() { Some(read(&g)?) } else { None }, mine, own))
     }
     fn current(&self, r: &Req) -> Res<(Vec<u8>, bool)> { let (g, o, _) = self.file(r)?; let own = o.is_some(); o.or(g).map(|d| (d, own)).ok_or("there is no such file".into()) }
     /// the languages the release can play: both hold the folders of all six, but the USA release reads only US and the European one never does
@@ -127,7 +130,7 @@ impl Ed {
     fn list_files(&self, r: &Req) -> Res<String> {
         let mut v = vec![]; for d in ["btl", "fld", "etc", "menu", "ef"] { files(&self.data.join(d), &format!("{d}/"), &mut v); }
         let mut own = vec![]; files(&self.mod_dir(r)?, "", &mut own); own.retain(|f| !f.0.ends_with("new~"));
-        for (p, n) in &own { if let Some(p) = p.strip_prefix("data/") { if !v.iter().any(|f| f.0.eq_ignore_ascii_case(p)) { v.push((p.to_string(), *n)); } } }
+        for (p, n) in &own { if let Some(p) = p.strip_prefix("data/") { let p = p.strip_suffix(".diff").unwrap_or(p); if !v.iter().any(|f| f.0.eq_ignore_ascii_case(p)) { v.push((p.to_string(), *n)); } } }
         v.retain(|f| good(&f.0).is_ok() && f.0.rsplit_once('.').is_some_and(|x| matches!(x.1, "chr" | "imp" | "img" | "map" | "bst" | "ima" | "a")));
         Ok(format!("{{\"files\":{},\"own\":{}}}", list(&v, |f| js(&f.0)), list(&own, |f| format!("[{},{}]", js(&f.0), f.1))))
     }
@@ -162,7 +165,7 @@ impl Ed {
         let mut d = chr::encode(&now, &c);
         if let Ok(was) = anim::read(&now) { let a = anim::from_text(an, c.tiles.len())?; if a.len() < was.len() { return Err("an animation is missing: the game asks for them by number".into()); } if a != was { d = anim::write(&d, &a)?; if anim::read(&d)? != a { return Err("internal error: the animations do not read back the same".into()); } } }
         if let Ok(n) = r.s("as") {
-            let n = good(n)?; if !n.ends_with(".chr") || self.data.join(n).exists() || self.mod_dir(r)?.join("data").join(n).exists() { return Err("There is a sprite of this name already. Take another name.".into()); }
+            let n = good(n)?; if !n.ends_with(".chr") || self.data.join(n).exists() || self.mod_dir(r)?.join("data").join(n).exists() || diff_of(&self.mod_dir(r)?.join("data").join(n)).exists() { return Err("There is a sprite of this name already. Take another name.".into()); }
             save(&self.mod_dir(r)?.join("data").join(n), &d)?; return Ok("{\"how\":\"a new sprite\"}".into());
         }
         let small = self.colours(r)?; let head = format!("{NOTE}[{}]", r.s("path")?);
@@ -173,7 +176,7 @@ impl Ed {
                 let mut t = format!("{head}\n"); let mut n = 0;
                 for (p, (a, b)) in c.pals.iter().zip(&o.pals).enumerate() { for i in 0..16 { if a[i] & 0x7FFF != b[i] & 0x7FFF { t += &format!("colour {p}:{i} = {}\n", hex(to_rgb(a[i]))); n += 1; } } }
                 if n > 0 || !more.is_empty() { save(&small, (t + &more).as_bytes())?; } else { gone(&small)?; }
-                gone(&own)?; return Ok(format!("{{\"how\":\"{n} colours\"}}"));
+                gone(&own)?; gone(&diff_of(&own))?; return Ok(format!("{{\"how\":\"{n} colours\"}}"));
             }
         }
         save(&own, &d)?; if more.is_empty() { gone(&small)?; } else { save(&small, format!("{head}\n{more}").as_bytes())?; } Ok("{\"how\":\"the whole sprite\"}".into())
@@ -201,7 +204,7 @@ impl Ed {
     }
     fn get_ground(&self, r: &Req) -> Res<String> { Ok(format!("{{\"px\":\"{}\"}}", base64(&imp::ground(self.arm9.as_deref(), &self.current(r)?.0)?))) }
     fn put_ground(&self, r: &Req) -> Res<String> { let d = imp::set_ground(self.arm9.as_deref(), &self.current(r)?.0, &r.body)?; save(&self.file(r)?.2, &d)?; Ok("{\"how\":\"the ground\"}".into()) }
-    fn reset(&self, r: &Req) -> Res<String> { let own = self.file(r)?.2; gone(&own)?; gone(&self.colours(r)?)?; Ok("{}".into()) }
+    fn reset(&self, r: &Req) -> Res<String> { let own = self.mod_dir(r)?.join("data").join(good(r.s("path")?)?); gone(&own)?; gone(&diff_of(&own))?; gone(&self.colours(r)?)?; Ok("{}".into()) }
 
     // ---- texts: texts/<language>/editor.txt
     fn own_texts(&self, r: &Req) -> Res<(PathBuf, Vec<String>)> { let p = self.mod_dir(r)?.join("texts").join(self.lang(r)?).join("editor.txt"); let t = read_opt(&p)?.unwrap_or_default(); Ok((p, t.trim_start_matches('\u{feff}').lines().map(|l| l.trim_end_matches('\r').to_string()).collect())) }

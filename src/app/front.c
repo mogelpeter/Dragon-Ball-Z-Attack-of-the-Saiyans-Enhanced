@@ -37,7 +37,7 @@ static int ed_open, ed_row, ed_col, ed_wait, ed_top, ed_all, ed_flash = -1; stat
 static int md_open, md_sel, md_top, md_changed; static char md_dir[700];           /* Mods list; md_changed: a mod was turned on / off (needs a restart) */
 static int bk_open, bk_sel, bk_top, bk_n, bk_valid[40]; static char bk_name[40][260];   /* Save backups list */
 /* a question inside the window (no pop-up): kind says what the answer does, arg which item */
-enum { DL_NONE, DL_RISKY, DL_RESTORE, DL_REFUSED, DL_INFO, DL_MODS, DL_SNAPMODS, DL_SNAPSAVE, DL_SNAPDEL, DL_BUG };
+enum { DL_NONE, DL_RISKY, DL_RESTORE, DL_REFUSED, DL_INFO, DL_MODS, DL_SNAPMODS, DL_SNAPSAVE, DL_SNAPDEL, DL_BUG, DL_SHARE };
 static int dl_kind, dl_sel, dl_arg, dl_n; static char dl_title[120], dl_text[1400]; static const char *dl_btn[3];
 static const int sizes[6] = { 1, 2, 3, 4, 6, 8 };
 
@@ -233,7 +233,7 @@ static void bug_report(void) {
     time_t now = time(NULL); char ts[40]; strftime(ts, sizeof ts, "%Y%m%d-%H%M%S", localtime(&now));
     snprintf(bug_dir, sizeof bug_dir, "%s/%s", dir, ts); SDL_CreateDirectory(bug_dir);
     snprintf(zn, sizeof zn, "%s/dbz-bugreport-%s.zip", bug_dir, ts);
-    Zip z; int ok = zip_open(&z, zn);
+    static Zip z; int ok = zip_open(&z, zn);
     if (ok) {
         rt_eeprom_flush_now(); bug_describe();
         snprintf(f, sizeof f, "%s/game.dbzs", bug_dir); const char *se = rt_snap_write(f, APP_VERSION, fb[0], fb[1]);
@@ -421,6 +421,7 @@ static void dl_open(int kind, int arg, const char *title, const char *text, cons
     snprintf(dl_title, sizeof dl_title, "%s", title); snprintf(dl_text, sizeof dl_text, "%s", text);
 }
 static void ch_set(int i);
+static void share_send(int where);
 static void sn_take(int e, int quiet); static void sn_load(int e, int force); static void sn_delete(int e);
 static void dl_answer(int b) {                                           /* b = button, -1 = cancelled */
     int kind = dl_kind; dl_kind = DL_NONE;
@@ -430,6 +431,7 @@ static void dl_answer(int b) {                                           /* b = 
     else if (kind == DL_SNAPSAVE && b == 0) sn_take(dl_arg, 0);
     else if (kind == DL_SNAPDEL && b == 0) sn_delete(dl_arg);
     else if (kind == DL_BUG && b >= 0) bug_send(b);
+    else if (kind == DL_SHARE && b >= 0) share_send(b);
     else if (kind == DL_REFUSED && b == 0) { for (int i = 0; i < g_ncheats; i++) g_cheats[i].on = 0; cheats_save(); }
     else if (kind == DL_RESTORE && b == 0) {
         char dir[700], p[1000]; bk_dir(dir, sizeof dir); snprintf(p, sizeof p, "%s/%s", dir, bk_name[dl_arg]);
@@ -566,6 +568,76 @@ static void md_close(void) {
     if (md_changed && differ) dl_open(DL_MODS, 0, "Mods", "The game loads its files once, at the start. Restart now to use the mods as you set them?\n\nAnything not saved at a save point in the game is lost.", "Restart now", "Later", 0);
     md_changed = 0;
 }
+/* S: one zip of the chosen mod in <game>/shared, for the author's Discord or a GitHub issue. Nothing is sent by the game. Only what a mod is made of
+   goes in, and of a changed file of the game only the changes (rt_mods_share): the zip is meant for everybody to see. */
+static char share_name[96], share_text[700];
+static int share_skip(const char *dir, const char *rel) {                 /* a hidden file (.git), Windows' own, or something behind a link */
+    char f[1400]; size_t d = strlen(dir) + 1; snprintf(f, sizeof f, "%s/%s", dir, rel);
+    for (char *q = f + d, *s = q; ; q++) if (*q == '/' || *q == '\\' || !*q) {
+        char c = *q; *q = 0; if (*s == '.' || !SDL_strcasecmp(s, "thumbs.db") || !SDL_strcasecmp(s, "desktop.ini") || path_is_link(f)) return 1;
+        *q = c; if (!c) return 0; s = q + 1;
+    }
+}
+static int share_text_file(const char *rel) {                             /* what the game or the editor reads of a mod besides data/, and a few words about it */
+    static const char *const in[] = { "tables/", "texts/", "scripts/", "sprites/", "forms/", "editor/" }, *const about[] = { "readme", "credits", "license", "changelog" };
+    const char *e = strrchr(rel, '.'); if (!e || (SDL_strcasecmp(e, ".txt") && SDL_strcasecmp(e, ".tsv") && SDL_strcasecmp(e, ".md"))) return 0;
+    for (size_t i = 0; i < sizeof in / sizeof *in; i++) if (!SDL_strncasecmp(rel, in[i], strlen(in[i]))) return SDL_strcasecmp(e, ".md") != 0;
+    for (size_t i = 0; i < sizeof about / sizeof *about; i++) if (!SDL_strncasecmp(rel, about[i], strlen(about[i])) && !strchr(rel, '/')) return 1;
+    return 0;
+}
+#define SHARE_NEEDS "0.9.1"                                                /* the first version that reads data/<path>.diff */
+static const char *share_pack(const ModInfo *m, const char *dir, const char *zn, int *whole, int *left) {      /* NULL = packed, else why not */
+    static Zip z; int n = 0, files = 0, diffs = 0; const char *why = NULL;
+    if (path_is_link(dir)) return "Its folder is a link to another place.";
+    char **l = SDL_GlobDirectory(dir, NULL, 0, &n); if (!l) return "Its folder cannot be read.";
+    if (!zip_open(&z, zn)) { SDL_free(l); return "The game folder is write-protected."; }
+    for (int i = 0; i < n && !why; i++) {
+        char f[1400], nm[600]; SDL_PathInfo pi; snprintf(f, sizeof f, "%s/%s", dir, l[i]); for (char *q = l[i]; *q; q++) if (*q == '\\') *q = '/';
+        if (!SDL_GetPathInfo(f, &pi) || pi.type != SDL_PATHTYPE_FILE) continue;
+        int data = !SDL_strncasecmp(l[i], "data/", 5); size_t len = strlen(f); if (!SDL_strcasecmp(l[i], "mod.ini")) continue;      /* (the last one) */
+        if (share_skip(dir, l[i]) || (!data && !share_text_file(l[i]))) { (*left)++; continue; }
+        if (data && len > 5 && !SDL_strcasecmp(f + len - 5, ".diff")) { f[len - 5] = 0; if (SDL_GetPathInfo(f, &pi)) continue; f[len - 5] = '.'; }      /* the whole file beside it is the newer one */
+        size_t sz = 0, dn = 0, own = 0; uint8_t *d = SDL_LoadFile(f, &sz), *diff = NULL; if (!d) { why = "One of its files cannot be read."; break; }
+        int kind = data ? rt_mods_share(l[i] + 5, d, sz, &diff, &dn, &own) : SHARE_WHOLE;
+        if (!data && (diff = (uint8_t *)rt_mods_share_text(l[i], (const char *)d, sz))) dn = strlen((const char *)diff);
+        snprintf(nm, sizeof nm, "%s/%s%s", m->folder, l[i], kind == SHARE_DIFF ? ".diff" : "");
+        if (kind == SHARE_NO) (*left)++;
+        else if (kind != SHARE_SAME) {
+            if (strlen(nm) >= sizeof z.e[0].name) why = "The path of one of its files is too long.";
+            else if (z.n >= ZIP_MAX - 1) why = "It has more than 400 files.";
+            else { zip_add(&z, nm, diff ? diff : d, diff ? dn : sz); files++; *whole += data && own > sz / 2; diffs += kind == SHARE_DIFF || (data && nm[strlen(nm) - 1] == 'f' && strlen(nm) > 5 && !strcmp(nm + strlen(nm) - 5, ".diff")); }
+        }
+        free(diff); SDL_free(d);
+    }
+    SDL_free(l);
+    if (!why) {                                                             /* mod.ini; an older version of the game does not know .diff and would say nothing */
+        char f[1400], nm[200]; size_t sz = 0; snprintf(f, sizeof f, "%s/mod.ini", dir); snprintf(nm, sizeof nm, "%s/mod.ini", m->folder); char *t = SDL_LoadFile(f, &sz), *o = t ? malloc(sz + 64) : NULL;
+        if (!o) why = "Its mod.ini cannot be read."; else { memcpy(o, t, sz); if (diffs && (!m->needs[0] || ver_newer(SHARE_NEEDS, m->needs))) sz += (size_t)snprintf(o + sz, 64, "\nneeds = %s\n", SHARE_NEEDS); zip_add(&z, nm, o, sz); }
+        free(o); SDL_free(t);
+    }
+    int ok = zip_close(&z); return why ? why : !files ? "There is nothing in it yet." : !ok ? "The file could not be written (is the disk full?)." : NULL;
+}
+static void md_share(const ModInfo *m) {
+    if (dl_kind) return;
+    for (size_t i = 0; i < sizeof builtin_mods / sizeof *builtin_mods; i++) if (!strcmp(builtin_mods[i].folder, m->folder)) { dl_open(DL_INFO, 0, "Share a mod", "This mod comes with the game. Choose one of your own: made with the mod editor (E) or by hand.", "OK", NULL, 0); return; }
+    char dir[1000], out[1000], zn[1100], tmp[1110], t[1300]; snprintf(dir, sizeof dir, "%s/%s", md_dir, m->folder); snprintf(out, sizeof out, "%sshared", base); SDL_CreateDirectory(out); snprintf(zn, sizeof zn, "%s/%s.zip", out, m->folder); snprintf(tmp, sizeof tmp, "%s.new", zn);
+    int whole = 0, left = 0; const char *why = share_pack(m, dir, tmp, &whole, &left);
+    if (!why && !SDL_RenamePath(tmp, zn)) why = "The older .zip of it cannot be replaced (is it open somewhere?).";
+    if (why) { SDL_RemovePath(tmp); snprintf(t, sizeof t, "The mod could not be packed. %s", why); dl_open(DL_INFO, 0, "Share a mod", t, "OK", NULL, 0); return; }
+    snprintf(share_name, sizeof share_name, "%s", m->name);
+    snprintf(share_text, sizeof share_text, "**Mod: %s** %s\nBy: %s\n%s\n\nIt may be added to the game: yes / no\nI made everything in it myself: yes / no\n", m->name, m->version, m->author, m->desc);
+    int o = snprintf(t, sizeof t, "%s is packed into one file: shared/%s.zip in the game folder. Of changed game files only your changes are in it.\n\nNothing was sent. Where do you want to post it? If you like, it can become part of the game.", m->name, m->folder);
+    if (whole) o += snprintf(t + o, sizeof t - o, "\n\nFiles that are mostly new: %d. Share them only if the drawings in them are your own.", whole);
+    if (left) snprintf(t + o, sizeof t - o, "\n\nLeft out: %d (links, hidden files, and what is no part of a mod).", left);
+    dl_open(DL_SHARE, 0, "Share a mod", t, "Discord", "GitHub", 0); dl_btn[2] = "Only the file"; dl_n = 3;
+}
+static void share_send(int where) {                                       /* 0 Discord, 1 GitHub, 2 only the file */
+    char p[800]; snprintf(p, sizeof p, "%sshared", base); menu_open_path(p); if (where == 2) return;
+    SDL_SetClipboardText(share_text);
+    if (where == 0) { menu_open_path(DISCORD_URL); dl_open(DL_INFO, 0, "Share a mod", "Discord and the folder with the .zip are open now.\n\n1. Go to the support channel.\n2. Paste the text that is ready for you (Ctrl+V).\n3. Drag the .zip into the same message.", "OK", NULL, 0); return; }
+    char eb[400], url[700]; url_enc(share_name, eb, sizeof eb); snprintf(url, sizeof url, REPO_URL "/issues/new?template=share-a-mod.yml&title=Mod%%3A%%20%s", eb); menu_open_path(url);
+    dl_open(DL_INFO, 0, "Share a mod", "The form on GitHub and the folder with the .zip are open now.\n\nFill in the form and drag the .zip into the field for the file.", "OK", NULL, 0);
+}
 static void md_key(SDL_Scancode sc) {
     switch (sc) {
     case SDL_SCANCODE_UP: if (md_sel > 0) md_sel--; break;
@@ -573,6 +645,7 @@ static void md_key(SDL_Scancode sc) {
     case SDL_SCANCODE_RETURN: case SDL_SCANCODE_SPACE: case SDL_SCANCODE_KP_ENTER: if (g_nmods && g_mods[md_sel].ok) md_toggle(md_sel); break;
     case SDL_SCANCODE_O: SDL_CreateDirectory(md_dir); menu_open_path(md_dir); break;
     case SDL_SCANCODE_E: mod_editor(); break;
+    case SDL_SCANCODE_S: if (g_nmods) md_share(&g_mods[md_sel]); break;
     case SDL_SCANCODE_ESCAPE: md_close(); break;
     case SDL_SCANCODE_F4: md_close(); break;
     default: break;
@@ -600,7 +673,7 @@ static void md_draw(void) {
     if (m->lost) n += snprintf(note + n, sizeof note - n, "  %d of its files are changed by a mod later in the load order too (that one wins).", m->lost);
     if (m->nnew) n += snprintf(note + n, sizeof note - n, "  %d of its files %s new to the game.", m->nnew, m->nnew == 1 ? "is" : "are");
     if (m->ncells) n += snprintf(note + n, sizeof note - n, "  %d changes in tables, texts, scripts and sprites.", m->ncells);
-    ui_list("Mods", info, rows, g_nmods, md_sel, &md_top, note, "Enter / A: on / off    E: mod editor    O: open the folder    Esc / B: close");
+    ui_list("Mods", info, rows, g_nmods, md_sel, &md_top, note, "Enter / A: on / off    E: editor    S: share    O: folder    Esc / B: close");
 }
 /* ---- Snapshots (save states, snapshot.h): <game>/snapshots/<save name>/slot1..8, auto1..3 and undo .dbzs. Taken and loaded between two frames,
    never while the game is writing its save (they wait for it). A snapshot never changes the save file; the game saves into it as it is now. ---- */

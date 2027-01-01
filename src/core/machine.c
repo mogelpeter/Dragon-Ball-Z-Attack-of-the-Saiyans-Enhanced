@@ -280,7 +280,6 @@ int rt_save_valid_files(const uint8_t *img) {  /* number of save files with a va
     for (int k = 0; k < 4; k++) { const uint8_t *b = img + k * 0x800; if (rt_save_block_state(b) == 1) good[b[0xC]] = 1; }
     return good[0] + good[1];
 }
-const uint8_t *rt_eeprom_image(void) { return eeprom; }
 void rt_eeprom_frame(void) { if (ee_idle < 1000000) ee_idle++; }
 unsigned rt_eeprom_idle_frames(void) { return ee_idle; }
 

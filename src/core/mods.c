@@ -9,6 +9,7 @@
 #include "modtables.h"
 #include "modscript.h"
 #include "modsprite.h"
+#include "moddiff.h"
 #include "forms.h"
 #include "machine.h"
 #include <stdlib.h>
@@ -268,14 +269,23 @@ static int new_file(const char *rel, uint8_t *data, size_t sz) {           /* a 
     char *pc = malloc(strlen(rel) + 1); if (!nf || !pc) { free(data); free(pc); return 0; }
     strcpy(pc, rel); memset(&newf[nnewf], 0, sizeof *newf); newf[nnewf].path = pc; place(&newf[nnewf++].r, data, sz, cur_mod); return 1;
 }
+static int is_diff(const char *rel) { size_t l = strlen(rel); return l > 5 && !_stricmp(rel + l - 5, ".diff"); }
 static void add_file(const char *full, const char *rel, void *ud) {
-    (void)ud; ModInfo *m = &g_mods[cur_mod];
+    (void)ud; ModInfo *m = &g_mods[cur_mod]; char plain[600]; int diff = is_diff(rel);
+    if (diff) {                                                             /* only the changes to a file of the game (moddiff.h); the whole file beside it wins */
+        char whole[1024]; snprintf(whole, sizeof whole, "%.*s", (int)strlen(full) - 5, full); FILE *f = fopen(whole, "rb"); if (f) { fclose(f); return; }
+        snprintf(plain, sizeof plain, "%.*s", (int)strlen(rel) - 5, rel); rel = plain;
+    }
     const char *base = strrchr(rel, '/'); base = base ? base + 1 : rel;
     if (!_stricmp(base, "thumbs.db") || !_stricmp(base, "desktop.ini")) return;       /* Windows' own */
     int id = fs_lookup(rel);
     if (id >= 0) m->nfiles++;
     if (!cur_load) { if (id < 0) m->nnew++; return; }
     size_t sz; uint8_t *data = read_whole(full, 0x2000000, &sz);
+    if (data && diff) {
+        char from[256]; size_t n = 0; int b = diff_base(data, sz, from) ? fs_lookup(from) : -1; uint8_t *old = b >= 0 ? rom_file((uint32_t)b, &n) : NULL, *now = old ? diff_apply(data, sz, old, n, &sz) : NULL;
+        free(old); free(data); data = now; if (!data) { problem(m, "Damaged, or made for the other release of the game: ", rel); return; }
+    }
     if (!data || total_bytes + sz > 0x20000000u) { free(data); problem(m, "A file cannot be read or is too big: ", rel); return; }
     if (is_script(rel) && sz > script_room(rel, rom_size(id))) { free(data); problem(m, "The game has no room for a script this big (32 KB, in fights 8 KB): ", rel); return; }
     if (id >= 0) { if (repl_at[id]) g_mods[repl[repl_at[id] - 1].owner].lost++; replace_file((uint32_t)id, data, sz, cur_mod); return; }
@@ -585,6 +595,108 @@ void rt_mods_after_load(void) {
     }
 }
 int rt_mods_active(void) { return active; }
+
+/* ---- sharing: what of a file in data/ goes into the zip ---- */
+static const char *ext_of(const char *p) { const char *b = strrchr(p, '/'), *e = strrchr(b ? b : p, '.'); return e ? e : ""; }
+static uint8_t *best_diff(uint32_t id, const uint8_t *data, size_t sz, uint8_t *best, size_t *n, size_t *own) {      /* takes best, gives the smaller one back */
+    size_t on, dn, dw; uint8_t *old = rom_file(id, &on), *d = old ? diff_make(fpath[id], old, on, data, sz, &dn, &dw) : NULL; free(old);
+    if (d && (!best || dw < *own)) { free(best); *n = dn; *own = dw; return d; }
+    free(d); return best;
+}
+/* The files of the game with this ending that have the most in common with the data, wherever they are: a mod often holds a changed copy of another file */
+static void nearest(const char *ext, const uint8_t *data, size_t sz, int best[3]) {
+    enum { B = 20 }; uint8_t *set = calloc(1, (1u << B) / 8); uint32_t score[3] = { 0 }; best[0] = best[1] = best[2] = -1; if (!set) return;
+    #define KEY(p) (((rd32(p) ^ rd32((p) + 4) * 0x85EBCA77u) * 0x9E3779B1u) >> (32 - B))
+    #define DULL(p) (rd32(p) == rd32((p) + 4))                             /* empty tiles are everywhere */
+    for (size_t i = 0; i + 8 <= sz; i++) if (!DULL(data + i)) { uint32_t k = KEY(data + i); set[k >> 3] |= (uint8_t)(1 << (k & 7)); }
+    for (uint32_t i = 0; i < nby_name; i++) {
+        uint32_t id = by_name[i], s = 0; size_t n; if (_stricmp(ext_of(fpath[id]), ext)) continue;
+        uint8_t *d = rom_file(id, &n); if (!d) continue;
+        for (size_t k = 0; k + 8 <= n; k += 4) if (!DULL(d + k)) { uint32_t h = KEY(d + k); s += set[h >> 3] >> (h & 7) & 1; }
+        free(d); for (int k = 0; k < 3; k++) if (s > score[k]) { for (int q = 2; q > k; q--) score[q] = score[q - 1], best[q] = best[q - 1]; score[k] = s; best[k] = (int)id; break; }
+    }
+    #undef KEY
+    #undef DULL
+    free(set);
+}
+int rt_mods_share(const char *rel, const uint8_t *data, size_t sz, uint8_t **out, size_t *n, size_t *own) {
+    *out = NULL; *n = *own = 0; if (!fs_read()) return SHARE_NO;
+    const char *e = ext_of(rel); int known = 0; if (!*e) return SHARE_NO;
+    if (is_diff(rel)) { char from[256]; return diff_base(data, sz, from) ? SHARE_WHOLE : SHARE_NO; }
+    for (uint32_t i = 0; i < nby_name && !known; i++) known = !_stricmp(ext_of(fpath[by_name[i]]), e);
+    if (!known) return SHARE_NO;                                            /* the game has no files of this kind */
+    int id = fs_lookup(rel), z = _strnicmp(rel, "ef/esd/", 7) ? -1 : fs_lookup("etc/pe.zea"), like[3]; uint8_t *d = NULL;      /* (effects lie in an archive) */
+    if (id >= 0) { size_t on; uint8_t *o = rom_file((uint32_t)id, &on); int eq = o && on == sz && !memcmp(o, data, sz); free(o); if (eq) return SHARE_SAME; d = best_diff((uint32_t)id, data, sz, d, n, own); }
+    if (z >= 0) d = best_diff((uint32_t)z, data, sz, d, n, own);
+    if (!d || *own > sz / 16) { nearest(e, data, sz, like); for (int i = 0; i < 3; i++) if (like[i] >= 0 && like[i] != id) d = best_diff((uint32_t)like[i], data, sz, d, n, own); }
+    if (id < 0 && (!d || *own > sz - sz / 4)) { free(d); *own = sz; return SHARE_WHOLE; }      /* nothing like it in the game: the author's own */
+    if (!d) return SHARE_NO;
+    *out = d; return SHARE_DIFF;
+}
+
+/* ---- sharing: texts/ and tables/ without what is just like the game's (somebody may have put everything dbzpack wrote into the mod) ---- */
+typedef struct { char *d; size_t n, cap; } Str;
+static void str_add(Str *s, const char *t, size_t n) {
+    if (s->n + n + 1 > s->cap) { size_t c = (s->n + n + 1) * 2; char *d = realloc(s->d, c); if (!d) return; s->d = d; s->cap = c; }
+    memcpy(s->d + s->n, t, n); s->n += n; s->d[s->n] = 0;
+}
+static int lang_at(const char *rel) { for (int i = 0; i < NLANG; i++) if (!_strnicmp(rel, langs[i], 2) && (rel[2] == '/' || rel[2] == '.')) return i; return -1; }
+static void share_texts(const char *rel, const char *t, const char *end, Str *out) {
+    int la = lang_at(rel), heading = 0; uint8_t *sb = NULL; size_t n = 0; const char *head = NULL; size_t headn = 0;
+    for (const char *p = t, *e; p < end; p = e < end ? e + 1 : end) {
+        if (!(e = memchr(p, '\n', (size_t)(end - p)))) e = end;
+        char l[2000]; size_t k = (size_t)(e - p); if (k && p[k - 1] == '\r') k--; if (!k || *p == '#') continue;
+        if (*p == '[') {
+            char path[400]; snprintf(path, sizeof path, "script/%s/%.*s", la < 0 ? "" : langs[la], (int)(k > 300 ? 300 : k) - 1, p + 1); char *q = strrchr(path, ']'); if (q) *q = 0; for (q = path; *q; q++) if (*q == '\\') *q = '/';
+            free(sb); int id = fs_lookup(path); sb = id < 0 ? NULL : rom_file((uint32_t)id, &n); head = p; headn = k; heading = 0; continue;
+        }
+        if (sb && k < sizeof l) {
+            memcpy(l, p, k); l[k] = 0; char *z, err[140]; long v = strtol(l, &z, 10); z += strspn(z, " \t"); int num = (int)v, cells = 0; size_t nn;
+            if (*z == '=') { char *x = z + 1 + (z[1] == ' '); uint8_t *r = sb_apply(sb, n, (Blob){ sb, n }, &num, &x, 1, &nn, &cells, err, sizeof err); free(r); if (r && !cells) continue; }
+        }
+        if (head && !heading) { str_add(out, head, headn); str_add(out, "\n", 1); heading = 1; }
+        str_add(out, p, k); str_add(out, "\n", 1);
+    }
+    free(sb);
+}
+static int changes(const Blob *o, int only, const char *table, const char *t, size_t n) {      /* does this table file change anything? 1 also when it cannot be read */
+    int any = 0;
+    for (int i = 0; i < NLANG && !any; i++) {
+        if (!o[i].d || (only >= 0 && only != i)) continue;
+        Blob ord[NLANG]; int k = 0, cells = 0; ord[k++] = o[i]; if (only < 0) for (int j = 0; j < NLANG; j++) if (j != i && o[j].d) ord[k++] = o[j];
+        char err[180]; size_t nn; uint8_t *r = tab_apply(o[i].d, o[i].n, ord, k, langs[i], only >= 0, table, t, n, &nn, &cells, err, sizeof err); any = !r || cells; free(r);
+    }
+    return any;
+}
+static void share_table(const char *rel, const char *t, const char *end, Str *out) {
+    const char *b = strrchr(rel, '/'); int only = b ? lang_at(rel) : -1; char table[80]; snprintf(table, sizeof table, "%s", b ? b + 1 : rel); char *dot = strrchr(table, '.'); if (dot) *dot = 0;
+    if (!_stricmp(table, "boss_moves") || !_stricmp(table, "enemy_moves")) { str_add(out, t, (size_t)(end - t)); return; }      /* (numbers of a few rows) */
+    Blob o[NLANG]; for (int i = 0; i < NLANG; i++) { char p[64]; snprintf(p, sizeof p, "btl/bdat/%s/bdat.bin", langs[i]); int id = fs_lookup(p); o[i].n = 0; o[i].d = id < 0 ? NULL : rom_file((uint32_t)id, &o[i].n); }
+    const char *head = NULL; size_t headn = 0; Str try = { 0 };
+    for (const char *p = t, *e; p < end; p = e < end ? e + 1 : end) {
+        if (!(e = memchr(p, '\n', (size_t)(end - p)))) e = end;
+        size_t k = (size_t)(e - p); if (k && p[k - 1] == '\r') k--; if (!k) continue;
+        if (!head) { head = p; headn = k; str_add(out, p, k); str_add(out, "\n", 1); continue; }
+        try.n = 0; str_add(&try, head, headn); str_add(&try, "\n", 1); size_t at = try.n; str_add(&try, p, k); if (!try.d || !changes(o, only, table, try.d, try.n)) continue;
+        const char *c = memchr(p, '\t', k); if (!c) { str_add(out, p, k); str_add(out, "\n", 1); continue; }
+        try.n = at; str_add(&try, p, (size_t)(c - p)); int there = *p == '*' || !changes(o, only, table, try.d, try.n);      /* the bare row number changes nothing: not a new row */
+        str_add(out, p, (size_t)(c - p));
+        for (int tabs = 1; c < p + k; tabs++) {
+            const char *x = c + 1, *y = memchr(x, '\t', (size_t)(p + k - x)); if (!y) y = p + k;
+            int keep = y > x; if (keep && there && *p != '*') { try.n = at; str_add(&try, p, (size_t)((const char *)memchr(p, '\t', k) - p)); for (int q = 0; q < tabs; q++) str_add(&try, "\t", 1); str_add(&try, x, (size_t)(y - x)); keep = changes(o, only, table, try.d, try.n); }
+            str_add(out, "\t", 1); if (keep) str_add(out, x, (size_t)(y - x)); c = y;
+        }
+        str_add(out, "\n", 1);
+    }
+    for (int i = 0; i < NLANG; i++) free((void *)o[i].d);
+    free(try.d);
+}
+char *rt_mods_share_text(const char *rel, const char *text, size_t n) {
+    Str s = { 0 }; if (!fs_read()) return NULL;
+    str_add(&s, "", 0); if (n >= 3 && !memcmp(text, "\xEF\xBB\xBF", 3)) text += 3, n -= 3;
+    if (!_strnicmp(rel, "texts/", 6)) share_texts(rel + 6, text, text + n, &s); else if (!_strnicmp(rel, "tables/", 7)) share_table(rel + 7, text, text + n, &s); else str_add(&s, text, n);
+    return s.d;
+}
 const uint8_t *rt_mods_rom_tables(void) { return rd32(rt_ram() + 0x3FFE40) == TAB_FNT && fs_read() ? rom_tab : NULL; }
 uint32_t rt_mods_fingerprint(void) {             /* FNV-1a of the patched file table and every file's bytes (worked out once) */
     static int done; static uint32_t h;

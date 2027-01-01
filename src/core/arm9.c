@@ -195,7 +195,6 @@ uint32_t a9_rd16(uint32_t a) { return rd169(a); }
 uint32_t a9_rd8(uint32_t a) { return rd89(a); }
 void a9_wr32(uint32_t a, uint32_t v) { wr329(a, v); }
 void a9_wr16(uint32_t a, uint32_t v) { wr169(a, v); }
-void a9_wr8(uint32_t a, uint32_t v) { wr89(a, v); }
 /* the lifted ARM9 code uses these names */
 uint32_t bus_rd32(uint32_t a) { return rd329(a); }
 uint32_t bus_rd16(uint32_t a) { return rd169(a); }
