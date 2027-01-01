@@ -8,7 +8,7 @@
 ![In progress](https://img.shields.io/badge/in%20progress-1-b7791f?style=flat-square)
 ![Planned](https://img.shields.io/badge/planned-0-4a5568?style=flat-square)
 
-*Last updated: 2026-12-27*
+*Last updated: 2027-01-01*
 
 </div>
 
@@ -36,11 +36,12 @@
 | 13 | Installer polish, Linux / Steam Deck | ✅ Done |
 | 13b | Save protection for cheats, in-window panels (cheats, controls, save backups) | ✅ Done |
 | 14 | Testbench: a private test bench for the game (learned from the DQIX one) | ✅ Done |
-| 15 | Mods: add new content to the game (extend it, new characters, ...) | 🔶 In progress (files, new files, tables, texts, scripts, sprites and their frames done; new playable characters open) |
+| 15 | Mods: add new content to the game (extend it, new characters, ...) | 🔶 In progress (files, new files, tables, texts, scripts, sprites and their frames, a transformation done; new playable characters open) |
 | 16 | Snapshot system (save / load the whole game at any moment) | ✅ Done |
 
 ## Done
 
+- **Mods: functions of our own in the game, Super Saiyan** (2027-01-01, step 15, issue #8). `tools/armlift/hooks.txt` names places in the game's program (found by their instruction words, so the same list fits both releases) where functions of our own run. First use: `forms/*.txt`, a transformation for Goku next to Kaio-ken. The mod *Super Saiyan* comes with the game, turned off: golden hair made from the player's own sprites, +130 % for three turns, a scene of its own. Verified in a fight with the Europe release (list, scene, values, colours, end, Kaio-ken unchanged); the USA release was only built.
 - **Mods: sprites as text, attacks, new bosses** (2026-12-27, step 15). `sprites/*.txt` recolours a sprite, copies it as a new one, puts own small pictures into its frames and sets marks; `tables/boss_moves.tsv` / `enemy_moves.tsv` give an enemy the attacks of another (they are in `btl/ene/bossEff.bin` / `eneEff.bin`, 6 or 4 attacks of 5 hits of 30 bytes per line). Four more mods come with the game, turned off: *Majin Buu*, *Dream fights* (with a machine the game has but never uses), *Story mode*, *Generous bosses*. Played in the European release up to a win and back to the map; in the USA release the mods load, the fights are not played.
 - **Mods: new content, tables, texts and scripts** (2026-12-27, step 15). A mod can add files the game does not have (both file tables are built again), change single cells of the battle data (`tables/`, also for all rows and relative such as `*2`), single texts (`texts/`) and functions of the game's scripts (`scripts/`, a small language of our own, translated at the start; `dbzpack script` shows the game's scripts in it). Mods that change the same file add up. Three mods come with the game, turned off: *Developer room*, *Quick training*, *Hard mode*. `dbzpack` also takes the sprites' frames, more tiles, the faces of the dialogue and picture archives. Verified headless on both releases: all 3599 scripts read and written back (154,089 of 154,094 functions identical, the rest are calls the game itself has wrong), the developer room opens, every number of the table mods, all 433 animated sprites and 123 archives out and back. Not verified: playing through with a mod.
 - **Installer: "winget could not install ..."** (2026-12-27). winget reports some successes as errors (restart to finish) and does nothing when only a part of a tool is missing. Now what counts is whether the tool is there; if winget cannot do it, the maker's own installer is used (checked by checksum or signature), and the wizard says in one line why it stopped. Also: started from PowerShell 7, ARM64 and old Windows versions recognised, the Windows SDK checked, downloads tried again, user names and folders with any letters, a dark title bar. Verified: a complete setup into a folder with spaces, umlauts, Japanese letters, `&` and `'`, and the game running from there; the download checks with the real files; winget's error codes with stand-ins.

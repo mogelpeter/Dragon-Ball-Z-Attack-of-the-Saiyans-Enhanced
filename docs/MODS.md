@@ -41,6 +41,7 @@ They are put into the mods folder once, turned off. They are also small examples
 | Story mode | Enemies and bosses have a third less HP and hit softer | tables |
 | Generous bosses | Bosses give three times the zeni and AP and half as much EXP again | tables |
 | Majin Buu | A new boss: from level 20 on the turtle at Kame House asks whether you want to face him | a sprite, tables, a script |
+| Super Saiyan | Goku gets a second transformation next to Kaio-ken (his Kaio-ken must have level 5): stronger, three turns, 120 KI, golden hair | a form, sprites, tables, a script |
 | Dream fights | The turtle offers fights for a strong party: Broly, two Saiyans at once, the Great Ape, Pilaf's gang, and a machine that is in the game's files but in no fight | a sprite, tables, a script |
 
 Losing one of the turtle's fights ends the game as any lost fight does, so save before. *Majin Buu* and *Dream fights* both speak through the turtle.
@@ -175,12 +176,35 @@ put horn at -4 -12 mark 1
 | `[file.chr]` | the lines below change this sprite |
 | `[new.chr = file.chr]` | the lines below change a copy; the old one stays as it is |
 | `colour 9 = RRGGBB` | colour 9 of palette 0; `colour 2:9 = ...` of palette 2 |
+| `palette 2 = 0` | one more palette, a copy of palette 0 (the number must be the next free one) |
+| `hair 4 5 = 3 2` | gives the hair a colour of its own: light and dark colour of the hair, the number it gets, the number that takes over what had it before. Colour 3 then looks like 5 in all palettes until you change it. Needs mark 1 above the head |
 | `picture <name>` | a picture of your own, the rows below it: `1`-`9`, `A`-`F` = the sprite's colours, `.` = see-through, at most 64 x 64 |
 | `put <picture> at <x> <y>` | puts it into the frames. Optional: `mark n` (the place counts from this mark, frames without it are left out), `animation n`, `frame n`, `behind`. The last line that fits a frame counts |
 | `mark <n> at <x> <y> animation <n>` | sets a mark in all frames of the animation, or in one with `frame <n>` at the end |
 
 A `put` or `mark` line that fits no frame is reported in the mods list. `dbzpack frames` shows a sprite's animations, frames and marks. Mark 1 is above the head, 5 starts an attack, 10 to 13 are its parts, 15 is the
 place on the ground. An attack without these marks does nothing.
+
+## Transformations
+
+`forms/<any name>.txt` gives Goku one more special attack that powers him up as Kaio-ken does: changed values for some turns, colours of its own,
+afterwards he is exhausted. Only one form is possible so far, and only for Goku.
+
+```
+[Super Saiyan]
+like = 6
+needs = skill 6 level 5
+palette = 2
+```
+
+| Line | What it means |
+|---|---|
+| `like` | the special attack (6 = Kaio-ken, 7 = Spirit Bomb) whose effects and sounds it uses |
+| `needs` | it is in the list of special attacks once this skill has this level |
+| `palette` | the palette of his sprites (`btl/pc/bat_goku_02.chr` to `_05.chr`) while he is transformed; add it with `sprites/` |
+
+The rest is made as for other mods: line 7 of `tables/skill_goku.tsv` (name, KI, `efftype` 7, values in per cent, turns) and the scene, a new script
+`script/bat/blast/goku/goku103.sb`. The mod *Super Saiyan* that comes with the game is a complete example. Without the mod a save goes on as usual.
 
 ## Pictures: dbzpack
 

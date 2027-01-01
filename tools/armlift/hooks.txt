@@ -1,0 +1,9 @@
+# Places in the game's program where functions of our own run (src/core/hooks.h, one function rt_hook_<name> each).
+# name, which instruction of the pattern it stands before (0 = the first), then the instruction words the place is found by; ? = any digit.
+# Found by pattern, not by address: the releases have the same code at other places. A pattern must fit exactly once.
+figure_colours     0  E92D4008 E59F3018 E1A0C000 E7930101 E1A03002 E28C2054
+skill_looks        0  E92D4070 E1A05001 E353000E E3A04000 908FF103
+effect_starts      0  E92D4070 E59F30EC E1A06000 E1A05001 E1A04002
+skill_works       19  E92D4FF0 E24DD04C E1A08001 E3A01000 E1A09000 E58D2008 E1A0A003 E58D1010
+specials_listed    7  E3500040 01A0A006 E3500040 03A00005 058D0010 13A00007 158D0010 E59D0010
+special_chosen     4  E5951024 E59F???? E7D00001 E2400001 E3500005

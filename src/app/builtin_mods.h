@@ -243,4 +243,78 @@ static const BuiltinFile builtin_mods[] = {
     { "generous-bosses", "tables/boss_param.tsv",
       "row\tzeni\texp\tap\n"
       "*\t*3\t*1.5\t*3\n" },
+    { "super-saiyan", "mod.ini",
+      "name = Super Saiyan\n"
+      "version = 1.0\n"
+      "author = mogelpeter\n"
+      "description = A new transformation for Goku, next to Kaio-ken: stronger, lasts a turn longer and costs more KI.\n"
+      "description = It is among his special attacks as soon as his Kaio-ken has reached level 5.\n" },
+    { "super-saiyan", "forms/super-saiyan.txt",
+      "# One more special attack of Goku, line 7 of skill_goku: it powers up like Kaio-ken (6), in palette 2 of his sprites.\n"
+      "[Super Saiyan]\n"
+      "like = 6\n"
+      "needs = skill 6 level 5\n"
+      "palette = 2\n" },
+    { "super-saiyan", "scripts/scene.txt",
+      "# What is seen when he transforms (goku103 = the special attack behind the two of the game). 7 is the line of skill_goku.\n"
+      "[script/bat/blast/goku/goku103.sb]\n"
+      "var goku\n"
+      "function main:\n"
+      "    Blst.Init(7)\n"
+      "    goku = Blst.GetTarget(0)\n"
+      "    btl.EffectLoad(135036932)\n"
+      "    btl.EffectLoad(135041028)\n"
+      "    btl.AnimeState(goku, 1, 1)\n"
+      "    btl.PlayVoice(goku, 421)\n"
+      "    btl.EffectCreate(1, 255, 255, 135041028)\n"
+      "    btl.ScrollShake(1, 1, 2, 1, 60, 5)\n"
+      "    wait 50\n"
+      "    Sound.SE2(448)\n"
+      "    Blst.AttackBlast(7, 5)                          # line 7, moving as for Kaio-ken\n"
+      "    wait 1\n"
+      "    btl.EffectCreate(1, goku, 255, 135036932)\n"
+      "    btl.ScrollShake(5, 2, 6, 2, 120, 10)\n"
+      "    btl.AtkPCWaitEP(goku, 11)\n"
+      "    btl.PlayVoice(goku, 423, 1)\n"
+      "    btl.EffectRemove(135041028)\n"
+      "    btl.AnimeWait(goku)\n"
+      "    btl.EffectRemove(135036932)\n"
+      "    wait 30\n"
+      "    btl.AnimeState(goku, 1, 0)\n"
+      "    wait 1\n"
+      "    Blst.Exit()\n"
+      "    stop &main\n" },
+    { "super-saiyan", "sprites/goku.txt",
+      "# The hair gets a colour number of its own, palette 2 is a copy of the usual colours with golden hair.\n"
+      "[btl/pc/bat_goku_02.chr]\n"
+      "hair 4 5 = 3 2\n"
+      "palette 2 = 0\n"
+      "colour 2:3 = F6C838\n"
+      "colour 2:4 = FFEE8C\n"
+      "colour 2:5 = 624118\n"
+      "[btl/pc/bat_goku_03.chr]\n"
+      "hair 4 5 = 3 2\n"
+      "palette 2 = 0\n"
+      "colour 2:3 = F6C838\n"
+      "colour 2:4 = FFEE8C\n"
+      "colour 2:5 = 624118\n"
+      "[btl/pc/bat_goku_04.chr]\n"
+      "hair 4 5 = 3 2\n"
+      "palette 2 = 0\n"
+      "colour 2:3 = F6C838\n"
+      "colour 2:4 = FFEE8C\n"
+      "colour 2:5 = 624118\n"
+      "[btl/pc/bat_goku_05.chr]\n"
+      "hair 4 5 = 3 2\n"
+      "palette 2 = 0\n"
+      "colour 2:3 = F6C838\n"
+      "colour 2:4 = FFEE8C\n"
+      "colour 2:5 = 624118\n" },
+    { "super-saiyan", "tables/skill_goku.tsv",
+      "row\tname\tblast_type\trange\twidth\theight\tuse_ap1\tuse_ap2\tuse_ap3\tuse_ap4\tuse_ap5\tuse_mp1\tuse_mp2\tuse_mp3\tuse_mp4\tuse_mp5\tpower1\tpower2\tpower3\tpower4\tpower5\thit1\thit2\thit3\thit4\thit5\tefftype\teffect1\teffect2\teffect3\teffect4\teffect5\teffpow1\teffpow2\teffpow3\teffpow4\teffpow5\teffturn1\teffturn2\teffturn3\teffturn4\teffturn5\tcond_blast1\tcond_lv1\tcond_blast2\tcond_lv2\thelp\n"
+      "7\t146\t4\t5\t0\t0\t-1\t-1\t-1\t-1\t-1\t120\t120\t120\t120\t120\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t7\t31\t31\t31\t31\t31\t130\t130\t130\t130\t130\t3\t3\t3\t3\t3\t0\t0\t0\t0\t147\n" },
+    { "super-saiyan", "tables/btl_mes_BLAST.tsv",
+      "row\ttext\n"
+      "145\tSuper Saiyan\n"
+      "146\tThe legendary transformation: raises all of Goku's powers far beyond Kaio-ken.\n" },
 };

@@ -1,0 +1,12 @@
+/* Functions of our own inside the game's program: armlift puts a call of rt_hook_<name> before the instruction that tools/armlift/hooks.txt
+   describes. A hook sees and changes the registers (c->r) and the memory (bus_rd8 ...) of the game. It returns 0 to let the game go on, or the
+   address the game goes on at instead (c->r[14] at the entry of a function = the function is replaced). State belongs into the game's memory, not
+   into variables here: snapshots keep only the former. GPL-3.0-or-later. */
+#pragma once
+#include "arm_rt.h"
+uint32_t rt_hook_figure_colours(Cpu *c);    /* r0 fighter, r2 which palette of its sprite: 0, or 1 while powered up */
+uint32_t rt_hook_skill_looks(Cpu *c);       /* r0 character, r1 skill from 0: effects and sounds of a skill */
+uint32_t rt_hook_effect_starts(Cpu *c);     /* r0 number of the effect (0x8000000 + file << 12 + number), r1 where; gives the effect or 0 in r0 */
+uint32_t rt_hook_skill_works(Cpu *c);       /* r11 fighter, [sp + 8] skill from 0: a skill does what its table line says */
+uint32_t rt_hook_specials_listed(Cpu *c);   /* the list of skills in a fight; r4 fighter, [sp + 0x7C] its skills, [sp + 0x10] the last one + 1 */
+uint32_t rt_hook_special_chosen(Cpu *c);    /* r4 fighter (Goku), r0 the special attack just chosen, from 0 */

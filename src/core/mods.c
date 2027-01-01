@@ -9,6 +9,7 @@
 #include "modtables.h"
 #include "modscript.h"
 #include "modsprite.h"
+#include "forms.h"
 #include "machine.h"
 #include <stdlib.h>
 #include <string.h>
@@ -444,6 +445,15 @@ static void add_sprite(const char *full, const char *rel, void *ud) {
     free(t);
 }
 
+/* forms/<any name>.txt: a transformation (forms.c) */
+static void add_form(const char *full, const char *rel, void *ud) {
+    (void)ud; ModInfo *m = &g_mods[cur_mod]; size_t l = strlen(rel), tn; if (l < 5 || _stricmp(rel + l - 4, ".txt")) return;
+    m->nedits++; if (!cur_load) return;
+    char *t = (char *)read_whole(full, 0x10000, &tn), err[170], e2[300]; if (!t) { problem(m, "Cannot be read: forms/", rel); return; }
+    int n = forms_read(t, 1, err, sizeof err); free(t);
+    if (n < 0) { snprintf(e2, sizeof e2, "forms/%.80s: %s", rel, err); problem(m, "", e2); } else m->ncells += n;
+}
+
 /* ---- both tables again, with the new files. The ids of the ROM's files stay; a folder that gets files has all its ids in one row again at the
    end of the FAT (the format wants the files of a folder one after the other), with copies of the entries of its old files. ---- */
 typedef struct { char *path; uint8_t *names; uint32_t n; uint32_t first, count, parent; int grown; } Dir;      /* path "" or "btl/ene"; names: the folder's part of the FNT without its 0 */
@@ -514,8 +524,9 @@ int rt_mods_apply(FILE *rom) {
         snprintf(d, sizeof d, "%s/%s/tables", mods_dir, m->folder); walk(d, "", 0, 1, add_table, NULL);
         snprintf(d, sizeof d, "%s/%s/texts", mods_dir, m->folder); walk(d, "", 0, 1, add_texts, NULL);
         snprintf(d, sizeof d, "%s/%s/scripts", mods_dir, m->folder); walk(d, "", 0, 1, add_script, NULL);
+        snprintf(d, sizeof d, "%s/%s/forms", mods_dir, m->folder); walk(d, "", 0, 1, add_form, NULL);
         int any = m->nfiles + m->nnew + m->nedits;
-        m->loaded = cur_load && any > 0; if (m->ok && !any) problem(m, "It has no files in data, sprites, tables, texts or scripts.", "");
+        m->loaded = cur_load && any > 0; if (m->ok && !any) problem(m, "It has no files in data, sprites, tables, texts, scripts or forms.", "");
         if (m->loaded) active++;
     }
     if (nnewf && !build_tables()) {
@@ -555,6 +566,7 @@ uint32_t rt_mods_fingerprint(void) {             /* FNV-1a of the patched file t
     for (int i = 0; i < nrepl; i++) for (uint32_t k = 0; k < repl[i].size; k++) h = (h ^ repl[i].data[k]) * 16777619u;
     if (nnewf) for (uint32_t i = 0; i < fnt2_size; i++) h = (h ^ fnt2[i]) * 16777619u;
     for (int i = 0; i < nnewf; i++) for (uint32_t k = 0; k < newf[i].r.size; k++) h = (h ^ newf[i].r.data[k]) * 16777619u;
+    h = forms_hash(h);
     if (!h) h = 1;
     return h;
 }

@@ -28,6 +28,26 @@ fn arm7_cfg() -> Cfg {
 }
 const BLOCKS_PER_FILE: usize = 1500;
 
+/// hooks.txt: where functions of our own are called, address -> name. A pattern that does not fit exactly once stops the build: the game would lack a function.
+fn named_hooks(d: &[u8]) -> BTreeMap<u32, String> {
+    let mut found = BTreeMap::new();
+    for l in include_str!("../hooks.txt").lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+        let w: Vec<&str> = l.split_whitespace().collect();
+        let at: usize = w[1].parse().expect("hooks.txt: number expected");
+        let pat: Vec<(u32, u32)> = w[2..].iter().map(|p| {
+            assert!(p.len() == 8, "hooks.txt: {p} is not an instruction word");
+            let mask = p.chars().fold(0, |m, c| m << 4 | if c == '?' { 0 } else { 15 });
+            (u32::from_str_radix(&p.replace('?', "0"), 16).expect("hooks.txt: hex digits expected"), mask)
+        }).collect();
+        let hits: Vec<usize> = (0..d.len().saturating_sub(4 * pat.len() - 1)).step_by(4).filter(|&o| pat.iter().enumerate().all(|(k, &(v, m))| word_at(d, o + 4 * k) & m == v)).collect();
+        if hits.len() != 1 { eprintln!("hook {}: its pattern fits {} times, not once", w[0], hits.len()); exit(1) }
+        let ad = 0x0200_0000 + (hits[0] + 4 * at) as u32;
+        eprintln!("hook {} at {ad:08X}", w[0]);
+        found.insert(ad, w[0].to_string());
+    }
+    found
+}
+
 fn word_at(d: &[u8], o: usize) -> u32 { u32::from_le_bytes(d[o..o + 4].try_into().unwrap()) }
 fn word(d: &[u8], a: u32) -> u32 {
     let (b, _, off) = region(a).expect("address outside code regions");
@@ -164,7 +184,10 @@ fn main() {
     // the text files of that language are loaded; the language setting takes its place
     let save_lang: u32 = if name == "arm9" { (0..d.len().saturating_sub(11)).step_by(4).find(|&o| word_at(&d, o) == 0xE5D1_1377 && word_at(&d, o + 8) == 0xE5C0_103B).map(|o| 0x0200_0000 + o as u32 + 8).unwrap_or(0) } else { 0 };
     if name == "arm9" { eprintln!("save language store at {save_lang:08X}"); }
+    let named = if name == "arm9" { named_hooks(&d) } else { BTreeMap::new() };
+    for (ad, n) in &named { if !insns.contains_key(ad) { eprintln!("hook {n}: no code was found at {ad:08X}"); exit(1) } }
     let mut decls = String::from("#pragma once\n#include \"arm_rt.h\"\n");
+    if name == "arm9" { decls.push_str("#include \"hooks.h\"\n"); }
     let mut tabs: Vec<String> = regs.iter().enumerate().map(|(i, _)| format!("static const ArmBlock {name}_tab{i}[] = {{\n")).collect();
     for (fi, chunk) in blocks.chunks(BLOCKS_PER_FILE).enumerate() {
         let mut f = String::from("#include \"arm_rt.h\"\n#include \"blocks.h\"\n");
@@ -181,6 +204,7 @@ fn main() {
                 // Cheat hooks: the experience / AP gain `add rX, rX, r0` of the battle result can be shifted left by the cheat multiplier (cheat_shift[]);
                 // the Action Replay codes patch this instruction in memory, which cannot work in recompiled code. ARM9 only, EU ROM addresses.
                 let hook = if name == "arm9" { hooks.iter().position(|&h| h == ad) } else { None };
+                if let Some(n) = named.get(&ad) { writeln!(body, "  {{ uint32_t to = rt_hook_{n}(c); if (to) return to; }}").unwrap(); }
                 if ad == glyph_entry && ad != 0 { body.push_str("  rt_glyph_hook(c);\n"); }
                 if ad == glyph_exit && ad != 0 { body.push_str("  rt_glyph_done(c);\n"); }
                 if ad == blit_entry && ad != 0 { body.push_str("  rt_blit_hook(c);\n"); }
