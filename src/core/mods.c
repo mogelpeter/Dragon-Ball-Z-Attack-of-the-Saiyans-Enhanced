@@ -433,7 +433,9 @@ static void add_sprite(const char *full, const char *rel, void *ud) {
     size_t tn; char *t = (char *)read_whole(full, 0x400000, &tn), e2[200]; if (!t) { problem(m, "Cannot be read: sprites/", rel); return; }
     char head[300] = "", *part = NULL; int line = 1, first = 0;
     for (char *p = t + (tn >= 3 && !memcmp(t, "\xEF\xBB\xBF", 3) ? 3 : 0); ; line++) {
-        if (part && (*p == '[' || !*p)) { char keep = *p; *p = 0; sprite_part(m, rel, head, part, first); *p = keep; part = NULL; }
+        if (part && (*p == '[' || !*p)) { char keep = *p; *p = 0;
+            for (char *h = head, *c; h; h = c) { if ((c = strchr(h, ','))) *c++ = 0; sprite_part(m, rel, h, part, first); }      /* [a.chr, b.chr]: the same for each */
+            *p = keep; part = NULL; }
         if (!*p) break;
         char *e = p + strcspn(p, "\n"), *w = p + strspn(p, " \t\r");
         if (*p == '[') {
@@ -446,12 +448,22 @@ static void add_sprite(const char *full, const char *rel, void *ud) {
 }
 
 /* forms/<any name>.txt: a transformation (forms.c) */
+static int form_mod = -1;
 static void add_form(const char *full, const char *rel, void *ud) {
     (void)ud; ModInfo *m = &g_mods[cur_mod]; size_t l = strlen(rel), tn; if (l < 5 || _stricmp(rel + l - 4, ".txt")) return;
     m->nedits++; if (!cur_load) return;
     char *t = (char *)read_whole(full, 0x10000, &tn), err[170], e2[300]; if (!t) { problem(m, "Cannot be read: forms/", rel); return; }
     int n = forms_read(t, 1, err, sizeof err); free(t);
-    if (n < 0) { snprintf(e2, sizeof e2, "forms/%.80s: %s", rel, err); problem(m, "", e2); } else m->ncells += n;
+    if (n < 0) { snprintf(e2, sizeof e2, "forms/%.80s: %s", rel, err); problem(m, "", e2); } else { m->ncells += n; form_mod = cur_mod; }
+}
+static void add_auras(void) {                                              /* after all mods: their colours come into the effects every fight has loaded */
+    static const char *const name[3] = { "ef/esp/pe001.esp", "ef/esp/pe001.evd", "ef/esp/pe000.esp" }; const uint8_t *d[3]; uint8_t *tmp[3] = { 0 }, *o[2] = { 0 }; size_t n[3], no[2]; int ok = 1, id[3];
+    if (form_mod < 0 || !forms_want_auras()) return;
+    for (int i = 0; i < 3 && ok; i++) ok = (id[i] = fs_lookup(name[i])) >= 0 && (d[i] = file_now((uint32_t)id[i], &n[i], &tmp[i]));
+    ok = ok && forms_auras(d[0], n[0], d[1], n[1], d[2], n[2], &o[0], &no[0], &o[1], &no[1]);
+    for (int i = 0; i < 3; i++) free(tmp[i]);
+    if (ok) for (int i = 0; i < 2; i++) ok &= replace_file((uint32_t)id[i], o[i], no[i], form_mod);
+    if (!ok) problem(&g_mods[form_mod], "The aura of its form could not be made from the game's effects.", "");
 }
 
 /* ---- both tables again, with the new files. The ids of the ROM's files stay; a folder that gets files has all its ids in one row again at the
@@ -529,6 +541,7 @@ int rt_mods_apply(FILE *rom) {
         m->loaded = cur_load && any > 0; if (m->ok && !any) problem(m, "It has no files in data, sprites, tables, texts, scripts or forms.", "");
         if (m->loaded) active++;
     }
+    add_auras();
     if (nnewf && !build_tables()) {
         fprintf(stderr, "mods: the file table cannot be extended\n"); for (int i = 0; i < nnewf; i++) problem(&g_mods[newf[i].r.owner], "Its new files could not be added: too many files.", "");
         nnewf = 0;

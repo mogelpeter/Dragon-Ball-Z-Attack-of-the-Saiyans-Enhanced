@@ -1,9 +1,16 @@
 # Places in the game's program where functions of our own run (src/core/hooks.h, one function rt_hook_<name> each).
 # name, which instruction of the pattern it stands before (0 = the first), then the instruction words the place is found by; ? = any digit.
+# @name = no hook: a function of the game that ours let it call (rt_at_<name> is its address; the same exists for every hook).
 # Found by pattern, not by address: the releases have the same code at other places. A pattern must fit exactly once.
 figure_colours     0  E92D4008 E59F3018 E1A0C000 E7930101 E1A03002 E28C2054
 skill_looks        0  E92D4070 E1A05001 E353000E E3A04000 908FF103
 effect_starts      0  E92D4070 E59F30EC E1A06000 E1A05001 E1A04002
+skill_name         0  E1A01000 E59F???? EB?????? E3A02040 E1A01000 E5C92000 E35800C8
+skill_help         3  E58D???? E58D???? E5DD1??? E59F???? EB?????? E1A01000 E28D0B01 E2800??? E3A020E0
+skill_title        4  E2842001 E2400001 E7950100 EB?????? E1A01000 E59F????
 skill_works       19  E92D4FF0 E24DD04C E1A08001 E3A01000 E1A09000 E58D2008 E1A0A003 E58D1010
 specials_listed    7  E3500040 01A0A006 E3500040 03A00005 058D0010 13A00007 158D0010 E59D0010
 special_chosen     4  E5951024 E59F???? E7D00001 E2400001 E3500005
+piece_drawn        1  E1D630B4 E59BA018 E7D22001 E1A00005 E08A1283
+@effect_delete     0  E92D4008 E3500000 08BD8008 EB?????? E8BD8008 E92D4038
+@piece_next        0  E59D0020 E2899001 E2866006 E1590000 BA??????

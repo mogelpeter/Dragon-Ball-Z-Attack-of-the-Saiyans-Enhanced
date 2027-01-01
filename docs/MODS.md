@@ -41,7 +41,7 @@ They are put into the mods folder once, turned off. They are also small examples
 | Story mode | Enemies and bosses have a third less HP and hit softer | tables |
 | Generous bosses | Bosses give three times the zeni and AP and half as much EXP again | tables |
 | Majin Buu | A new boss: from level 20 on the turtle at Kame House asks whether you want to face him | a sprite, tables, a script |
-| Super Saiyan | Goku gets a second transformation next to Kaio-ken (his Kaio-ken must have level 5): stronger, three turns, 120 KI, golden hair | a form, sprites, tables, a script |
+| Super Saiyan | Goku gets a second transformation next to Kaio-ken (his Kaio-ken must have level 5): stronger, three turns, 120 KI, golden hair and aura. With the Spirit Bomb at level 3 he can go on from there to Super Saiyan 2: stronger again, 150 KI, upright spikes, blue lightning | a form, sprites, tables, a script |
 | Dream fights | The turtle offers fights for a strong party: Broly, two Saiyans at once, the Great Ape, Pilaf's gang, and a machine that is in the game's files but in no fight | a sprite, tables, a script |
 
 Losing one of the turtle's fights ends the game as any lost fight does, so save before. *Majin Buu* and *Dream fights* both speak through the turtle.
@@ -159,7 +159,7 @@ before main:
 
 ## Sprites as text
 
-`sprites/<any name>.txt` changes a sprite of the game, or makes a new one out of it, without a picture file:
+`sprites/<any name>.txt` changes a sprite of the game, or makes a new one out of it, without a picture file (`[a.chr, b.chr]` does the same to several):
 
 ```
 [btl/ene/ene221_03.chr = btl/ene/ene221_02.chr]
@@ -179,7 +179,7 @@ put horn at -4 -12 mark 1
 | `palette 2 = 0` | one more palette, a copy of palette 0 (the number must be the next free one) |
 | `hair 4 5 = 3 2` | gives the hair a colour of its own: light and dark colour of the hair, the number it gets, the number that takes over what had it before. Colour 3 then looks like 5 in all palettes until you change it. Needs mark 1 above the head |
 | `picture <name>` | a picture of your own, the rows below it: `1`-`9`, `A`-`F` = the sprite's colours, `.` = see-through, at most 64 x 64 |
-| `put <picture> at <x> <y>` | puts it into the frames. Optional: `mark n` (the place counts from this mark, frames without it are left out), `animation n`, `frame n`, `behind`. The last line that fits a frame counts |
+| `put <picture> at <x> <y>` | puts it into the frames. Optional: `mark n` (the place counts from this mark, frames without it are left out), `animation n`, `frame n` or `frame 3-9`, `palette n` (only seen while the sprite has this palette), `behind`. The last line that fits a frame counts |
 | `mark <n> at <x> <y> animation <n>` | sets a mark in all frames of the animation, or in one with `frame <n>` at the end |
 
 A `put` or `mark` line that fits no frame is reported in the mods list. `dbzpack frames` shows a sprite's animations, frames and marks. Mark 1 is above the head, 5 starts an attack, 10 to 13 are its parts, 15 is the
@@ -187,21 +187,38 @@ place on the ground. An attack without these marks does nothing.
 
 ## Transformations
 
-`forms/<any name>.txt` gives Goku one more special attack that powers him up as Kaio-ken does: changed values for some turns, colours of its own,
-afterwards he is exhausted. Only one form is possible so far, and only for Goku.
+`forms/<any name>.txt` gives Goku one more special attack that powers him up as Kaio-ken does: changed values for some turns, colours and an aura of
+his own, afterwards he is exhausted. Only Goku can have forms, and one file with them counts (the last one read).
 
 ```
 [Super Saiyan]
 like = 6
 needs = skill 6 level 5
 palette = 2
+aura = FFC400
+[Super Saiyan 2]
+needs = skill 6 level 5
+needs = skill 7 level 3
+palette = 3
+aura = FFD820
+sparks = 58B8FF
+name = 148
+help = 149
 ```
+
+The second form stands in the same place of the list while he is in the first, and so on, up to five. It uses the second level of the attack (`use_mp2`,
+`effpow2`, `effturn2` ...), its turns begin anew, and he is exhausted only once, at the end.
 
 | Line | What it means |
 |---|---|
-| `like` | the special attack (6 = Kaio-ken, 7 = Spirit Bomb) whose effects and sounds it uses |
-| `needs` | it is in the list of special attacks once this skill has this level |
-| `palette` | the palette of his sprites (`btl/pc/bat_goku_02.chr` to `_05.chr`) while he is transformed; add it with `sprites/` |
+| `like` | first form only: the special attack (6 = Kaio-ken, 7 = Spirit Bomb) whose effects and sounds it uses |
+| `needs` | it is in the list of special attacks once this skill has this level; up to three such lines |
+| `palette` | the palette of his sprites (`btl/pc/bat_goku_02.chr` to `_05.chr`) while he is transformed; add it with `sprites/`. Every form has its own |
+| `aura` | the colour (RRGGBB) of the flames around him, made from the game's red ones. Without it he has none |
+| `sparks` | the colour of lightning around him, only together with `aura` |
+| `name`, `help` | from the second form on: the lines of `btl_mes_BLAST` with its name and explanation |
+
+Another hair style: draw it as a `picture` in `sprites/` and `put` it with `palette 3`, then only the form with this palette has it.
 
 The rest is made as for other mods: line 7 of `tables/skill_goku.tsv` (name, KI, `efftype` 7, values in per cent, turns) and the scene, a new script
 `script/bat/blast/goku/goku103.sb`. The mod *Super Saiyan* that comes with the game is a complete example. Without the mod a save goes on as usual.

@@ -15,9 +15,9 @@ static int hexd(int c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <
 static const uint8_t SIZES[12][2] = { { 8, 8 }, { 16, 16 }, { 32, 32 }, { 64, 64 }, { 16, 8 }, { 32, 8 }, { 32, 16 }, { 64, 32 }, { 8, 16 }, { 8, 32 }, { 16, 32 }, { 32, 64 } };
 
 #define PICS 16
-#define PUTS 128
+#define PUTS 256
 typedef struct { char name[32]; int w, h, size; uint32_t tile; uint8_t px[64][64]; } Pic;       /* px: colour number, 0 = see-through */
-typedef struct { int pic, x, y, mark, anim, frame, behind, line, hit; } Put; /* mark, anim, frame: -1 = none / all; hit: 1 = a frame for it was found, 2 = one without room */
+typedef struct { int pic, x, y, mark, anim, frame, last, palette, behind, line, hit; } Put; /* mark, anim, frame, palette: -1 = none / all; frame to last; hit: 1 = a frame for it was found, 2 = one without room */
 /* pic -1: a mark line, mark = its number */
 typedef struct { uint8_t *d; size_t n, cap; int bad; } Buf;
 static void add(Buf *b, const uint8_t *s, size_t n) {
@@ -26,10 +26,11 @@ static void add(Buf *b, const uint8_t *s, size_t n) {
     memcpy(b->d + b->n, s, n); b->n += n;
 }
 
+static int at_frame(const Put *p, int frame) { return p->frame < 0 || (frame >= p->frame && frame <= p->last); }
 /* where a picture goes in this frame: the last line for it that fits, or NULL; marks: nm times 3 bytes */
 static const Put *put_for(const Put *put, int nput, int pic, int anim, int frame, const uint8_t *marks, int nm, int *x, int *y) {
     for (int i = nput - 1; i >= 0; i--) {
-        const Put *p = &put[i]; if (p->pic != pic || (p->anim >= 0 && p->anim != anim) || (p->frame >= 0 && p->frame != frame)) continue;
+        const Put *p = &put[i]; if (p->pic != pic || (p->anim >= 0 && p->anim != anim) || !at_frame(p, frame)) continue;
         *x = p->x; *y = p->y; if (p->mark < 0) return p;
         for (int k = 0; k < nm; k++) { const uint8_t *m = marks + 3 * k; if ((m[0] & 15) == p->mark) { *x += m[0] & 0x20 ? -m[1] : m[1]; *y += m[0] & 0x80 ? -m[2] : m[2]; return p; } }
     }
@@ -37,7 +38,7 @@ static const Put *put_for(const Put *put, int nput, int pic, int anim, int frame
 }
 
 /* the animations again, with the pictures in their frames; a = the old ones, n bytes */
-static int put_all(const uint8_t *a, size_t n, const Pic *pic, int npic, Put *put, int nput, Buf *o, int *parts) {
+static int put_all(const uint8_t *a, size_t n, const Pic *pic, int npic, Put *put, int nput, int npal, int grown, Buf *o, int *parts) {
     if (n < 4) return 0;
     uint32_t count = rd16(a); size_t base = o->n; if (4 + 2 * (size_t)count > n) return 0;
     uint8_t *head = calloc(1, 4 + 2 * (size_t)count); if (!head) return 0;
@@ -54,14 +55,14 @@ static int put_all(const uint8_t *a, size_t n, const Pic *pic, int npic, Put *pu
             int nm = a[p++]; const uint8_t *marks = a + p; p += 3 * (size_t)nm; if (p > n) return 0; p += p & 1;
             uint8_t ms[255 * 3]; memcpy(ms, marks, 3 * (size_t)nm);          /* the marks first, those of the text instead of or behind the old ones: a picture may hang on them */
             for (int q = 0; q < nput; q++) {
-                Put *u = &put[q]; if (u->pic >= 0 || u->anim != (int)i || (u->frame >= 0 && u->frame != fr)) continue;
+                Put *u = &put[q]; if (u->pic >= 0 || u->anim != (int)i || !at_frame(u, fr)) continue;
                 int k2 = 0; while (k2 < nm && (ms[3 * k2] & 15) != u->mark) k2++;
                 if (k2 == 255) { u->hit |= 2; continue; } if (k2 == nm) nm++;
                 u->hit |= 1;
                 ms[3 * k2] = (uint8_t)(u->mark | (u->x < 0) << 5 | (u->y < 0) << 7); ms[3 * k2 + 1] = (uint8_t)abs(u->x); ms[3 * k2 + 2] = (uint8_t)abs(u->y); ++*parts;
             }
             for (int q = 0; q < nput; q++) {
-                Put *u = &put[q]; if (u->pic < 0 || (u->anim >= 0 && u->anim != (int)i) || (u->frame >= 0 && u->frame != fr)) continue;
+                Put *u = &put[q]; if (u->pic < 0 || (u->anim >= 0 && u->anim != (int)i) || !at_frame(u, fr)) continue;
                 int has = u->mark < 0; for (int k2 = 0; k2 < nm && !has; k2++) has = (ms[3 * k2] & 15) == u->mark;
                 if (has) u->hit |= 1;
             }
@@ -69,13 +70,15 @@ static int put_all(const uint8_t *a, size_t n, const Pic *pic, int npic, Put *pu
             for (int q = 0; q < npic; q++) {
                 int x, y; const Put *u = put_for(put, nput, q, (int)i, fr, ms, nm, &x, &y); if (!u || x < -2048 || x > 2047 || y < -512 || y > 511) continue;
                 uint8_t *e = u->behind ? back + 6 * nb++ : front + 6 * nf++; uint32_t s = (uint32_t)pic[q].size;
-                wr16(e, ((uint32_t)y & 0x3FF) | (s >> 2) << 14); wr16(e + 2, ((uint32_t)x & 0xFFF) | (s & 3) << 14); wr16(e + 4, pic[q].tile); ++*parts;
+                wr16(e, ((uint32_t)y & 0x3FF) | (s >> 2) << 14); wr16(e + 2, ((uint32_t)x & 0xFFF) | (s & 3) << 14); wr16(e + 4, pic[q].tile | (u->palette < 0 ? 0 : (uint32_t)(npal - u->palette) << 12)); ++*parts;      /* (the top 4 bits: only in this palette, counted from behind, see rt_hook_piece_drawn) */
             }
-            if (k + (uint32_t)(nf + nb) > 127) { nf = nb = 0; for (int q = 0; q < nput; q++) if (put[q].pic >= 0 && (put[q].anim < 0 || put[q].anim == (int)i) && (put[q].frame < 0 || put[q].frame == fr)) put[q].hit |= 2; }      /* no room in this frame */
+            if (k + (uint32_t)(nf + nb) > 127) { nf = nb = 0; for (int q = 0; q < nput; q++) if (put[q].pic >= 0 && (put[q].anim < 0 || put[q].anim == (int)i) && at_frame(&put[q], fr)) put[q].hit |= 2; }      /* no room in this frame */
             if (!wide && !nf && !nb) { uint8_t h[2] = { (uint8_t)k, (uint8_t)time }; add(o, h, 2); add(o, old, k * 4); }
             else {
                 uint8_t h[4] = { 16 }; wr16(h + 1, time); h[3] = (uint8_t)(k + (uint32_t)(nf + nb)); add(o, h, 4); add(o, front, (size_t)nf * 6);
-                if (wide) add(o, old, (size_t)k * 6);
+                if (wide) for (uint32_t q = 0; q < k; q++) {                 /* pieces of an earlier mod for one palette only: there are more palettes behind it now */
+                    uint8_t e[6]; memcpy(e, old + 6 * q, 6); uint32_t v = rd16(e + 4); if (v >> 12 && (v >> 12) + (uint32_t)grown < 16) wr16(e + 4, v + ((uint32_t)grown << 12)); add(o, e, 6);
+                }
                 else for (uint32_t q = 0; q < k; q++) {                      /* the short form of a part as the long one */
                     const uint8_t *s = old + 4 * q; uint32_t f = s[3]; uint8_t e[6];
                     wr16(e, ((uint32_t)(int8_t)s[1] & 0x3FF) | (f & 2) << 9 | (f >> 2 & 3) << 14); wr16(e + 2, ((uint32_t)(int8_t)s[0] & 0xFFF) | (f >> 4 & 3) << 12 | (f >> 6) << 14); wr16(e + 4, s[2] | (f & 1) << 8); add(o, e, 6);
@@ -152,11 +155,11 @@ uint8_t *sp_apply(const uint8_t *cur, size_t n, const char *text, int line, size
     if (n < 8 || memcmp(cur, "dCHR", 4) || !np || np > 16 || anims > n) { snprintf(err, errn, "this file is not a sprite"); goto fail; }
     add(&o, cur, tiles); if (o.bad) goto fail;
     for (const char *p = text; *p; line++) {
-        size_t len = strcspn(p, "\n"); char l[200], w[12][32]; int nw = 0;
+        size_t len = strcspn(p, "\n"); char l[200], w[16][32]; int nw = 0;
         if (len >= sizeof l) FAIL("too long");
         memcpy(l, p, len); l[len] = 0; p += len + (p[len] == '\n');
         char *h = strchr(l, '#'); if (h) *h = 0;
-        for (char *t = l; ; nw++) { t += strspn(t, " \t\r"); size_t k = strcspn(t, " \t\r"); if (!k) break; if (nw == 12) FAIL("too many words"); if (k > 31 && nw) FAIL("%.40s: too long", t); if (nw || k < 32) snprintf(w[nw], 32, "%.*s", (int)k, t); else w[nw][0] = 0; t += k; }
+        for (char *t = l; ; nw++) { t += strspn(t, " \t\r"); size_t k = strcspn(t, " \t\r"); if (!k) break; if (nw == 16) FAIL("too many words"); if (k > 31 && nw) FAIL("%.40s: too long", t); if (nw || k < 32) snprintf(w[nw], 32, "%.*s", (int)k, t); else w[nw][0] = 0; t += k; }
         if (!nw) continue;
         int indented = l[0] == ' ' || l[0] == '\t';
         if (open && indented) {                                              /* a row of a picture: one letter per pixel */
@@ -187,16 +190,16 @@ uint8_t *sp_apply(const uint8_t *cur, size_t n, const char *text, int line, size
             for (int i = 0; i < npic; i++) if (!strcmp(pic[i].name, w[1])) FAIL("there is a picture %s already", w[1]);
             if (npic == PICS) FAIL("more than %d pictures", PICS);
             open = &pic[npic++]; snprintf(open->name, sizeof open->name, "%s", w[1]);
-        } else if (!strcmp(w[0], "put") && nw >= 5 && !strcmp(w[2], "at")) {  /* put <picture> at <x> <y> [mark n] [animation n] [frame n] [behind] */
-            Put u = { -1, 0, 0, -1, -1, -1, 0, line, 0 }; for (int i = 0; i < npic; i++) if (!strcmp(pic[i].name, w[1])) u.pic = i;
+        } else if (!strcmp(w[0], "put") && nw >= 5 && !strcmp(w[2], "at")) {  /* put <picture> at <x> <y> [mark n] [animation n] [frame n or n-m] [palette n] [behind] */
+            Put u = { -1, 0, 0, -1, -1, -1, -1, -1, 0, line, 0 }; for (int i = 0; i < npic; i++) if (!strcmp(pic[i].name, w[1])) u.pic = i;
             if (u.pic < 0) FAIL("there is no picture %s above", w[1]);
             u.x = (int)strtol(w[3], &z, 10); if (*z || u.x < -300 || u.x > 300) FAIL("%s is not a place", w[3]);
             u.y = (int)strtol(w[4], &z, 10); if (*z || u.y < -300 || u.y > 300) FAIL("%s is not a place", w[4]);
             for (int i = 5; i < nw; i++) {
                 if (!strcmp(w[i], "behind")) { u.behind = 1; continue; }
-                int *t = !strcmp(w[i], "mark") ? &u.mark : !strcmp(w[i], "animation") ? &u.anim : !strcmp(w[i], "frame") ? &u.frame : NULL;
-                if (!t || i + 1 == nw) FAIL("mark, animation, frame (each with a number) or behind expected, not %s", w[i]);
-                long v = strtol(w[++i], &z, 10); if (*z || v < 0 || v > 9999) FAIL("%s is not a number", w[i]); if (t == &u.mark && v > 15) FAIL("a mark has a number 0 to 15"); *t = (int)v;
+                int *t = !strcmp(w[i], "mark") ? &u.mark : !strcmp(w[i], "animation") ? &u.anim : !strcmp(w[i], "frame") ? &u.frame : !strcmp(w[i], "palette") ? &u.palette : NULL;
+                if (!t || i + 1 == nw) FAIL("mark, animation, frame, palette (each with a number) or behind expected, not %s", w[i]);
+                long v = strtol(w[++i], &z, 10), v2 = v; if (t == &u.frame && *z == '-' && z != w[i]) v2 = strtol(z + 1, &z, 10); if (*z || v2 < v || v2 > 9999 || v < 0 || v > 9999) FAIL("%s is not a number", w[i]); if (t == &u.mark && v > 15) FAIL("a mark has a number 0 to 15"); if (t == &u.palette && v >= (long)np) FAIL("palette %ld: the sprite has none (a line palette %ld = 0 above makes it)", v, v); *t = (int)v; if (t == &u.frame) u.last = (int)v2;
             }
             if (nput == PUTS) FAIL("more than %d put and mark lines", PUTS);
             put[nput++] = u;
@@ -205,7 +208,7 @@ uint8_t *sp_apply(const uint8_t *cur, size_t n, const char *text, int line, size
             for (int i = 0; i < 5 && at[i] < nw; i++) { v[i] = strtol(w[at[i]], &z, 10); if (*z || !w[at[i]][0]) FAIL("%s is not a number", w[at[i]]); }
             if (v[0] < 0 || v[0] > 15 || labs(v[1]) > 255 || labs(v[2]) > 255 || v[3] < 0 || v[3] > 9999 || v[4] < -1 || v[4] > 9999) FAIL("a mark has a number 0 to 15 and a place within 255");
             if (nput == PUTS) FAIL("more than %d put and mark lines", PUTS);
-            put[nput++] = (Put){ -1, (int)v[1], (int)v[2], (int)v[0], (int)v[3], (int)v[4], 0, line, 0 };
+            put[nput++] = (Put){ -1, (int)v[1], (int)v[2], (int)v[0], (int)v[3], (int)v[4], (int)v[4], -1, 0, line, 0 };
         } else FAIL("colour <number> = RRGGBB, palette <new> = <old>, hair <light> <dark> = <new> <instead>, picture <name>, put <picture> at <x> <y> or mark <n> at <x> <y> animation <n> expected");
     }
     add(&o, cur + tiles, anims - tiles); if (o.bad) { snprintf(err, errn, "not enough memory"); goto fail; }
@@ -216,10 +219,11 @@ uint8_t *sp_apply(const uint8_t *cur, size_t n, const char *text, int line, size
         q->size = best; q->tile = (uint32_t)nt;
         for (int ty = 0; ty < SIZES[best][1]; ty += 8) for (int tx = 0; tx < SIZES[best][0]; tx += 8, nt++) { uint8_t t[32]; for (int k = 0; k < 32; k++) t[k] = (uint8_t)(q->px[ty + k / 4][tx + k % 4 * 2] | q->px[ty + k / 4][tx + k % 4 * 2 + 1] << 4); add(&o, t, 32); }
     }
+    for (int i = 0; i < nput; i++) if (put[i].palette >= 0 && (nt > 0x1000 || (int)np - put[i].palette > 15)) { snprintf(err, errn, "line %d: palette: the sprite is too big for it", put[i].line); goto fail; }
     if (nt > 0xFFFF || o.bad) { snprintf(err, errn, "the sprite gets too big"); goto fail; }
     wr16(o.d + 6, (uint32_t)nt);
-    if (!nput) add(&o, cur + anims, n - anims);
-    else if (cur[4] != 2 || !put_all(cur + anims, n - anims, pic, npic, put, nput, &o, parts)) { snprintf(err, errn, "the animations of this sprite cannot be changed"); goto fail; }
+    if (!nput && (np == cur[5] || cur[4] != 2)) add(&o, cur + anims, n - anims);
+    else if (cur[4] != 2 || !put_all(cur + anims, n - anims, pic, npic, put, nput, (int)np, (int)np - cur[5], &o, parts)) { snprintf(err, errn, "the animations of this sprite cannot be changed"); goto fail; }
     if (o.bad) { snprintf(err, errn, "not enough memory"); goto fail; }
     err[0] = 0;
     for (int i = 0; i < nput && !err[0]; i++) if (put[i].hit != 1) snprintf(err, errn, put[i].hit ? "line %d: not in every frame, one is full" : "line %d: there is no such animation, frame or mark, nothing was changed by it", put[i].line);

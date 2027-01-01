@@ -204,7 +204,7 @@ fn main() {
                 // Cheat hooks: the experience / AP gain `add rX, rX, r0` of the battle result can be shifted left by the cheat multiplier (cheat_shift[]);
                 // the Action Replay codes patch this instruction in memory, which cannot work in recompiled code. ARM9 only, EU ROM addresses.
                 let hook = if name == "arm9" { hooks.iter().position(|&h| h == ad) } else { None };
-                if let Some(n) = named.get(&ad) { writeln!(body, "  {{ uint32_t to = rt_hook_{n}(c); if (to) return to; }}").unwrap(); }
+                if let Some(n) = named.get(&ad).filter(|n| !n.starts_with('@')) { writeln!(body, "  {{ uint32_t to = rt_hook_{n}(c); if (to) return to; }}").unwrap(); }
                 if ad == glyph_entry && ad != 0 { body.push_str("  rt_glyph_hook(c);\n"); }
                 if ad == glyph_exit && ad != 0 { body.push_str("  rt_glyph_done(c);\n"); }
                 if ad == blit_entry && ad != 0 { body.push_str("  rt_blit_hook(c);\n"); }
@@ -239,6 +239,7 @@ fn main() {
     writeln!(t, "const CodeRegion {name}_regions[] = {{").unwrap();
     for (i, &(b, sz, _)) in regs.iter().enumerate() { writeln!(t, "  {{ 0x{b:08X}u, 0x{sz:X}u, {name}_tab{i} }},").unwrap(); }
     t.push_str("};\n");
+    for (ad, n) in &named { writeln!(t, "const uint32_t rt_at_{} = 0x{ad:08X}u;", n.trim_start_matches('@')).unwrap(); }
     writeln!(decls, "extern const CodeRegion {name}_regions[];\n#define {}_NREGIONS {}", name.to_uppercase(), regs.len()).unwrap();
     fs::write(format!("{out}/{name}_tables.c"), t).unwrap();
     fs::write(format!("{out}/blocks.h"), decls).unwrap();
